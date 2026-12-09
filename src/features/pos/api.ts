@@ -1,0 +1,341 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient, type UseMutationOptions } from "@tanstack/react-query";
+import { useRef } from "react";
+import { api, deviceAuth, sessionFromLogin, unwrap } from "@/lib/api/client";
+import type {
+  KitchenTicket,
+  ManagerAuthorization,
+  NewOrderItem,
+  Order,
+  PaymentResult,
+} from "@/lib/api/types";
+import { toItemBody } from "@/lib/api/types";
+import { useSessionStore } from "@/lib/auth/session-store";
+import { IdempotencyKeeper, newId, runCommand, type CommandContext } from "@/lib/mutations/command";
+import { usePosUi } from "./ui-store";
+
+const storeId = () => {
+  const id = useSessionStore.getState().device?.storeId;
+  if (!id) throw new Error("La tablet no está vinculada");
+  return id;
+};
+
+export const keys = {
+  staff: ["staff"] as const,
+  store: ["store"] as const,
+  shift: ["shift", "current"] as const,
+  menu: ["menu", "counter"] as const,
+  paymentMethods: ["payment-methods"] as const,
+  openOrders: ["orders", "open"] as const,
+  order: (id: string) => ["order", id] as const,
+};
+
+/**
+ * Una mutación que pasa por la capa de comandos: Idempotency-Key estable por operación y
+ * reintentos con la misma clave. Ver `lib/mutations/command.ts`.
+ */
+function useCommand<V, R>(
+  fn: (vars: V, ctx: CommandContext) => Promise<R>,
+  options: Omit<UseMutationOptions<R, Error, V>, "mutationFn"> = {},
+) {
+  const keeper = useRef(new IdempotencyKeeper());
+  return useMutation<R, Error, V>({
+    ...options,
+    mutationFn: async (vars) => {
+      const key = keeper.current.keyFor(vars);
+      try {
+        const result = await runCommand((ctx) => fn(vars, ctx), { key });
+        keeper.current.settle(null);
+        return result;
+      } catch (error) {
+        keeper.current.settle(error);
+        throw error;
+      }
+    },
+  });
+}
+
+const idem = (ctx: CommandContext) => ({ "idempotency-key": ctx.idempotencyKey });
+
+// ---------------- Dispositivo y sesión ----------------
+
+export function usePairDevice() {
+  const setDevice = useSessionStore((s) => s.setDevice);
+  return useMutation({
+    mutationFn: (pairingCode: string) =>
+      unwrap(api.POST("/api/v1/auth/devices/pair", { body: { pairingCode } })),
+    onSuccess: (r) =>
+      setDevice({
+        deviceId: r.deviceId,
+        storeId: r.storeId,
+        name: r.name,
+        numberPrefix: r.numberPrefix,
+        credential: r.credential,
+      }),
+  });
+}
+
+export function useStaff() {
+  return useQuery({
+    queryKey: keys.staff,
+    queryFn: () =>
+      unwrap(
+        api.GET("/api/v1/stores/{storeId}/staff", {
+          params: { path: { storeId: storeId() } },
+          headers: deviceAuth(),
+        }),
+      ).then((r) => r.data),
+  });
+}
+
+export function usePinLogin() {
+  const setSession = useSessionStore((s) => s.setSession);
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (vars: { userId: string; pin: string }) =>
+      unwrap(api.POST("/api/v1/auth/pin-login", { body: vars, headers: deviceAuth() })),
+    onSuccess: (r) => {
+      // Otra persona: nada de lo cacheado del cajero anterior sirve.
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "staff" });
+      usePosUi.getState().setActiveOrder(null);
+      setSession(sessionFromLogin(r));
+    },
+  });
+}
+
+export async function logout(): Promise<void> {
+  try {
+    await api.POST("/api/v1/auth/logout");
+  } catch {
+    // sin red: igual se bloquea la tablet
+  }
+  useSessionStore.getState().setSession(null);
+  usePosUi.getState().setActiveOrder(null);
+}
+
+// ---------------- Sede, turno y carta ----------------
+
+export function useStore() {
+  return useQuery({
+    queryKey: keys.store,
+    queryFn: () => unwrap(api.GET("/api/v1/stores/{storeId}", { params: { path: { storeId: storeId() } } })),
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useCurrentShift() {
+  return useQuery({
+    queryKey: keys.shift,
+    queryFn: () =>
+      unwrap(
+        api.GET("/api/v1/stores/{storeId}/cash-shifts/current", { params: { path: { storeId: storeId() } } }),
+      ).then((r) => r.shift),
+    refetchInterval: 60_000,
+  });
+}
+
+export function useOpenShift() {
+  const qc = useQueryClient();
+  return useCommand(
+    (_: void, ctx) =>
+      unwrap(
+        api.POST("/api/v1/stores/{storeId}/cash-shifts", {
+          params: { path: { storeId: storeId() }, header: idem(ctx) },
+        }),
+      ),
+    { onSuccess: () => qc.invalidateQueries({ queryKey: keys.shift }) },
+  );
+}
+
+export function useMenu() {
+  return useQuery({
+    queryKey: keys.menu,
+    queryFn: () =>
+      unwrap(
+        api.GET("/api/v1/stores/{storeId}/menu", {
+          params: { path: { storeId: storeId() }, query: { channel: "counter" } },
+        }),
+      ),
+    staleTime: 10 * 60_000,
+  });
+}
+
+export function usePaymentMethods() {
+  return useQuery({
+    queryKey: keys.paymentMethods,
+    queryFn: () =>
+      unwrap(
+        api.GET("/api/v1/stores/{storeId}/payment-methods", { params: { path: { storeId: storeId() } } }),
+      ).then((r) => r.data.filter((m) => m.isEnabled && m.channels.includes("counter"))),
+    staleTime: 10 * 60_000,
+  });
+}
+
+/** `methodCode` → etiqueta legible, para tickets y pantalla. */
+export function useMethodLabel() {
+  const { data } = usePaymentMethods();
+  return (code: string) => data?.find((m) => m.code === code)?.label ?? code;
+}
+
+// ---------------- Cuentas ----------------
+
+export function useOpenOrders() {
+  return useQuery({
+    queryKey: keys.openOrders,
+    queryFn: () =>
+      unwrap(
+        api.GET("/api/v1/stores/{storeId}/orders", {
+          params: { path: { storeId: storeId() }, query: { status: "open", channel: "counter" } },
+        }),
+      ).then((r) => r.data),
+    refetchInterval: 15_000,
+  });
+}
+
+export function useOrder(id: string | null) {
+  return useQuery({
+    queryKey: keys.order(id ?? "none"),
+    queryFn: () => unwrap(api.GET("/api/v1/orders/{id}", { params: { path: { id: id! } } })),
+    enabled: !!id,
+  });
+}
+
+function useOrderUpdated() {
+  const qc = useQueryClient();
+  return (order: Order) => {
+    qc.setQueryData(keys.order(order.id), order);
+    qc.invalidateQueries({ queryKey: keys.openOrders });
+  };
+}
+
+/**
+ * Agrega productos. Si no hay cuenta activa, la crea con esos productos (un solo viaje).
+ * Los ids de cuenta e ítems los genera el POS (UUIDv7), como pide el offline.
+ */
+export function useAddItems() {
+  const updated = useOrderUpdated();
+  const setActive = usePosUi((s) => s.setActiveOrder);
+  return useCommand(
+    async (vars: { orderId: string | null; items: NewOrderItem[]; newOrderId?: string }, ctx) => {
+      if (!vars.orderId) {
+        return unwrap(
+          api.POST("/api/v1/stores/{storeId}/orders", {
+            params: { path: { storeId: storeId() }, header: idem(ctx) },
+            body: { id: vars.newOrderId, channel: "counter", items: vars.items.map(toItemBody) },
+          }),
+        );
+      }
+      return unwrap(
+        api.POST("/api/v1/orders/{id}/items", {
+          params: { path: { id: vars.orderId }, header: idem(ctx) },
+          body: { items: vars.items.map(toItemBody) },
+        }),
+      );
+    },
+    {
+      onSuccess: (order) => {
+        updated(order);
+        setActive(order.id);
+      },
+    },
+  );
+}
+
+/** Variables de `useAddItems` con ids generados una vez (para que un reintento use los mismos). */
+export function addItemsVars(orderId: string | null, items: Omit<NewOrderItem, "id">[]) {
+  return {
+    orderId,
+    newOrderId: orderId ? undefined : newId(),
+    items: items.map((i) => ({ ...i, id: newId() })),
+  };
+}
+
+export function useUpdateItem() {
+  const updated = useOrderUpdated();
+  return useMutation({
+    mutationFn: (vars: { itemId: string; patch: { quantity?: number; notes?: string | null; selections?: NewOrderItem["selections"]; isTakeaway?: boolean } }) =>
+      unwrap(api.PATCH("/api/v1/order-items/{id}", { params: { path: { id: vars.itemId } }, body: vars.patch })),
+    onSuccess: updated,
+  });
+}
+
+export function useRemoveItem() {
+  const updated = useOrderUpdated();
+  return useMutation({
+    mutationFn: (itemId: string) =>
+      unwrap(api.DELETE("/api/v1/order-items/{id}", { params: { path: { id: itemId } } })),
+    onSuccess: (order) => {
+      if (order && typeof order === "object" && "id" in order) updated(order as Order);
+    },
+  });
+}
+
+export function useSendOrder() {
+  const qc = useQueryClient();
+  return useCommand(
+    (orderId: string, ctx) =>
+      unwrap(api.POST("/api/v1/orders/{id}/send", { params: { path: { id: orderId }, header: idem(ctx) }, })),
+    {
+      onSuccess: (ticket: KitchenTicket) => qc.invalidateQueries({ queryKey: keys.order(ticket.orderId) }),
+    },
+  );
+}
+
+export function useVoidItem() {
+  const qc = useQueryClient();
+  return useCommand(
+    (vars: { itemId: string; quantity: number; reason: string; managerAuthorization?: ManagerAuthorization }, ctx) =>
+      unwrap(
+        api.POST("/api/v1/order-items/{id}/void", {
+          params: { path: { id: vars.itemId }, header: idem(ctx) },
+          body: { quantity: vars.quantity, reason: vars.reason, managerAuthorization: vars.managerAuthorization },
+        }),
+      ),
+    {
+      onSuccess: (ticket: KitchenTicket) => {
+        qc.invalidateQueries({ queryKey: keys.order(ticket.orderId) });
+        qc.invalidateQueries({ queryKey: keys.openOrders });
+      },
+    },
+  );
+}
+
+export function usePay() {
+  const qc = useQueryClient();
+  return useCommand(
+    (vars: { orderId: string; storePaymentMethodId: string; amount: number; receivedAmount?: number; paymentId: string }, ctx) =>
+      unwrap(
+        api.POST("/api/v1/orders/{id}/payments", {
+          params: { path: { id: vars.orderId }, header: idem(ctx) },
+          body: {
+            id: vars.paymentId,
+            storePaymentMethodId: vars.storePaymentMethodId,
+            amount: vars.amount,
+            receivedAmount: vars.receivedAmount,
+          },
+        }),
+      ),
+    {
+      onSuccess: (r: PaymentResult) => qc.invalidateQueries({ queryKey: keys.order(r.order.id) }),
+    },
+  );
+}
+
+export function useCloseOrder() {
+  const qc = useQueryClient();
+  return useCommand(
+    (orderId: string, ctx) =>
+      unwrap(api.POST("/api/v1/orders/{id}/close", { params: { path: { id: orderId }, header: idem(ctx) }, })),
+    {
+      onSuccess: (order: Order) => {
+        qc.setQueryData(keys.order(order.id), order);
+        qc.invalidateQueries({ queryKey: keys.openOrders });
+      },
+    },
+  );
+}
+
+export function fetchReceipt(orderId: string) {
+  return unwrap(api.GET("/api/v1/orders/{id}/receipt", { params: { path: { id: orderId } } }));
+}
