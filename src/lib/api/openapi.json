@@ -4520,6 +4520,408 @@
           "db"
         ]
       },
+      "CreateTableRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "example": "Mesa 4"
+          },
+          "area": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 40,
+            "example": "Terraza"
+          },
+          "sort": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "Sin él, la mesa queda de última."
+          },
+          "managerAuthorization": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ManagerAuthorization"
+              },
+              {
+                "description": "Código del encargado si quien actúa es un cajero (BR-TABLE-006)."
+              }
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "UpdateTableRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "area": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "isActive": {
+            "type": "boolean",
+            "description": "false = desactivar (no con una cuenta abierta). Una mesa nunca se borra."
+          },
+          "managerAuthorization": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ManagerAuthorization"
+              },
+              {
+                "description": "Código del encargado si quien actúa es un cajero (BR-TABLE-006)."
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReorderTablesRequest": {
+        "type": "object",
+        "properties": {
+          "tableIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "minItems": 1,
+            "maxItems": 200,
+            "description": "Todas las mesas activas de la sede, en el orden nuevo."
+          },
+          "managerAuthorization": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ManagerAuthorization"
+              },
+              {
+                "description": "Código del encargado si quien actúa es un cajero (BR-TABLE-006)."
+              }
+            ]
+          }
+        },
+        "required": [
+          "tableIds"
+        ],
+        "additionalProperties": false
+      },
+      "Table": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "storeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "area": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sort": {
+            "type": "integer"
+          },
+          "isActive": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "storeId",
+          "name",
+          "area",
+          "sort",
+          "isActive",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "Floor": {
+        "type": "object",
+        "properties": {
+          "areas": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "area": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "null = sin área."
+                },
+                "tables": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "free",
+                          "pending",
+                          "occupied"
+                        ],
+                        "description": "pending = pedido QR por aceptar; occupied = cuenta abierta."
+                      },
+                      "order": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "displayNumber": {
+                            "type": "string"
+                          },
+                          "openMinutes": {
+                            "type": "integer"
+                          },
+                          "total": {
+                            "type": "integer"
+                          },
+                          "balance": {
+                            "type": "integer"
+                          },
+                          "pendingRequests": {
+                            "type": "integer",
+                            "description": "Solicitudes QR sobre la cuenta sin responder."
+                          },
+                          "staleFromBusinessDate": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date",
+                            "description": "Cuenta de una jornada anterior (olvidada al cerrar, BR-ORDER-005)."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "status",
+                          "displayNumber",
+                          "openMinutes",
+                          "total",
+                          "balance",
+                          "pendingRequests",
+                          "staleFromBusinessDate"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "status",
+                      "order"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "area",
+                "tables"
+              ]
+            }
+          }
+        },
+        "required": [
+          "areas"
+        ]
+      },
+      "CreateTableTagRequest": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "qr",
+              "nfc"
+            ],
+            "description": "QR impreso o etiqueta NFC grabada."
+          },
+          "managerAuthorization": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ManagerAuthorization"
+              },
+              {
+                "description": "Código del encargado si quien actúa es un cajero (BR-TABLE-006)."
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "additionalProperties": false
+      },
+      "DeactivateTableTagRequest": {
+        "type": "object",
+        "properties": {
+          "managerAuthorization": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ManagerAuthorization"
+              },
+              {
+                "description": "Código del encargado si quien actúa es un cajero (BR-TABLE-006)."
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "TableTag": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "qr",
+              "nfc"
+            ]
+          },
+          "isActive": {
+            "type": "boolean"
+          },
+          "code": {
+            "type": "string",
+            "description": "La llave pública de la mesa (24 caracteres)."
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Lo que se imprime en el QR o se graba en el NFC: TABLE_APP_BASE_URL/mesa/<code>."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "isActive",
+          "code",
+          "url",
+          "createdAt"
+        ]
+      },
+      "TableTagScan": {
+        "type": "object",
+        "properties": {
+          "store": {
+            "type": "object",
+            "properties": {
+              "slug": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "paused",
+                  "closed"
+                ],
+                "description": "Con paused o closed se ve el menú, pero pedir responde 409."
+              },
+              "message": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "slug",
+              "name",
+              "status",
+              "message"
+            ]
+          },
+          "table": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          "hasOpenAccount": {
+            "type": "boolean",
+            "description": "Un pedido nuevo será una solicitud de ítems."
+          },
+          "hasPendingOrder": {
+            "type": "boolean",
+            "description": "Ya hay un pedido de la mesa por aceptar: otro pedido responde 409."
+          }
+        },
+        "required": [
+          "store",
+          "table",
+          "hasOpenAccount",
+          "hasPendingOrder"
+        ]
+      },
       "CurrentCashShift": {
         "type": "object",
         "properties": {
@@ -18570,6 +18972,799 @@
           },
           "503": {
             "description": "La base de datos no responde (code: DATABASE_UNAVAILABLE)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stores/{storeId}/tables": {
+      "get": {
+        "operationId": "tables.list",
+        "tags": [
+          "tables"
+        ],
+        "summary": "Mesas de la sede, en su orden",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "storeId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "required": false,
+            "name": "includeInactive",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Mesas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Table"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR · INVALID_JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED · AUTH_SESSION_REVOKED",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "AUTH_PASSWORD_CHANGE_REQUIRED",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "tables.create",
+        "tags": [
+          "tables"
+        ],
+        "summary": "Crea una mesa (encargado+, o cajero con código)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "storeId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTableRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "La mesa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Table"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR · INVALID_JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED · AUTH_SESSION_REVOKED",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "AUTHORIZATION_REQUIRED, AUTHORIZATION_INVALID",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "TABLE_NAME_TAKEN",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE (más de 100 KB)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tables/{id}": {
+      "patch": {
+        "operationId": "tables.update",
+        "tags": [
+          "tables"
+        ],
+        "summary": "Renombra, cambia de área, desactiva o reactiva una mesa (encargado+)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTableRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "La mesa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Table"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR · INVALID_JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED · AUTH_SESSION_REVOKED",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "AUTHORIZATION_REQUIRED, AUTHORIZATION_INVALID",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "TABLE_NOT_FOUND",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "TABLE_NAME_TAKEN, TABLE_HAS_OPEN_ORDER",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE (más de 100 KB)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stores/{storeId}/tables/order": {
+      "put": {
+        "operationId": "tables.reorder",
+        "tags": [
+          "tables"
+        ],
+        "summary": "Orden de las mesas activas (encargado+)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "storeId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReorderTablesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Las mesas activas en el orden nuevo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Table"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "TABLE_ORDER_MISMATCH: la lista no es la de las mesas activas",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED · AUTH_SESSION_REVOKED",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "AUTHORIZATION_REQUIRED, AUTHORIZATION_INVALID",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE (más de 100 KB)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stores/{storeId}/floor": {
+      "get": {
+        "operationId": "tables.floor",
+        "tags": [
+          "tables"
+        ],
+        "summary": "El salón: mesas activas por área con su estado (cajero)",
+        "description": "Sin tiempo real todavía (3.8): el POS lo consulta cada cierto tiempo y tras sus propias acciones.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "storeId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "El salón",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Floor"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR · INVALID_JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED · AUTH_SESSION_REVOKED",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "AUTH_PASSWORD_CHANGE_REQUIRED",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tables/{id}/tags": {
+      "get": {
+        "operationId": "tables.listTags",
+        "tags": [
+          "tables"
+        ],
+        "summary": "Tags de la mesa (encargado+, o cajero con código en el header)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "El cajero: `totp <userId> <code>` o `nfc <cardUid>`. El encargado no lo manda."
+            },
+            "required": false,
+            "description": "El cajero: `totp <userId> <code>` o `nfc <cardUid>`. El encargado no lo manda.",
+            "name": "manager-authorization",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tags, activos e inactivos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TableTag"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR · INVALID_JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED · AUTH_SESSION_REVOKED",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "AUTHORIZATION_REQUIRED, AUTHORIZATION_INVALID",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "TABLE_NOT_FOUND",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "tables.createTag",
+        "tags": [
+          "tables"
+        ],
+        "summary": "Crea un tag QR o NFC para la mesa (encargado+)",
+        "description": "La imagen del QR la dibuja el cliente con la url.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTableTagRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "El tag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableTag"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR · INVALID_JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED · AUTH_SESSION_REVOKED",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "AUTHORIZATION_REQUIRED, AUTHORIZATION_INVALID",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "TABLE_NOT_FOUND",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "TABLE_INACTIVE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE (más de 100 KB)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/table-tags/{id}/deactivate": {
+      "post": {
+        "operationId": "tables.deactivateTag",
+        "tags": [
+          "tables"
+        ],
+        "summary": "Desactiva un tag al instante (QR dañado o filtrado; encargado+)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeactivateTableTagRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "El tag, inactivo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableTag"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR · INVALID_JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED · AUTH_SESSION_REVOKED",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "AUTHORIZATION_REQUIRED, AUTHORIZATION_INVALID",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "TABLE_TAG_NOT_FOUND",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE (más de 100 KB)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/table-tags/{code}": {
+      "get": {
+        "operationId": "publicTables.scan",
+        "tags": [
+          "public"
+        ],
+        "summary": "Lo primero al escanear el QR o NFC de una mesa",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 64
+            },
+            "required": true,
+            "name": "code",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "La mesa, la sede y su cuenta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableTagScan"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR · INVALID_JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "TABLE_TAG_INVALID: inexistente, desactivado, o mesa o sede inactiva",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED",
             "content": {
               "application/problem+json": {
                 "schema": {

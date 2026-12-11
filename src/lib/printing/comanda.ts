@@ -75,7 +75,8 @@ export function comanda(ticket: KitchenTicket, pago: string | null): Uint8Array 
   if (anulacion) t.linea("ANULACION", { tamano: "doble", centrado: true, negrita: true });
   t.linea(`#${ticket.displayNumber}`, { tamano: "doble", centrado: true, negrita: true });
 
-  const canal = ticket.tableName ? `MESA ${ticket.tableName}` : (CANAL[ticket.channel] ?? ticket.channel);
+  // La mesa ya trae su nombre («Mesa 4», «Barra»): se imprime tal cual, en mayúsculas.
+  const canal = ticket.tableName ? ticket.tableName.toUpperCase() : (CANAL[ticket.channel] ?? ticket.channel);
   t.linea(canal, { centrado: true, negrita: true });
   if (pago && !anulacion) t.linea(pago, { centrado: true, negrita: true });
   t.separador("=");
@@ -88,8 +89,10 @@ export function comanda(ticket: KitchenTicket, pago: string | null): Uint8Array 
 
   t.separador();
 
-  for (const seccion of ticket.sections) {
-    if (seccion.label) t.linea(`-- ${seccion.label} --`, { centrado: true });
+  ticket.sections.forEach((seccion, n) => {
+    // EN MESA arriba y PARA LLEVAR abajo (BR-ORDER-015): bloques bien separados para empacar.
+    if (n > 0) t.separador();
+    if (seccion.label) t.linea(`** ${seccion.label} **`, { centrado: true, negrita: true }).linea();
 
     for (const item of seccion.items) {
       const signo = anulacion ? "-" : "";
@@ -112,7 +115,7 @@ export function comanda(ticket: KitchenTicket, pago: string | null): Uint8Array 
       }
       t.linea();
     }
-  }
+  });
 
   if (ticket.notes) t.separador().envuelto(`Nota: ${ticket.notes}`, { negrita: true });
 

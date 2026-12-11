@@ -6,14 +6,32 @@ import { useOpenShift, useStore } from "@/features/pos/api";
 import { t } from "@/i18n/es";
 import { mensajeDeError } from "@/lib/errors/api-error";
 import { formatCOP } from "@/lib/money";
+import { useIsPhone } from "@/lib/use-media-query";
 
-/** Sin turno abierto no se vende (`CASH_SHIFT_NOT_OPEN`). La base la define la sede. */
+/**
+ * Sin turno abierto no se vende (`CASH_SHIFT_NOT_OPEN`). La base la define la sede.
+ * En el teléfono (modo mesero) el turno no se abre: se espera a que lo abra la caja.
+ */
 export function OpenShiftPanel() {
   const { data: store } = useStore();
   const open = useOpenShift();
+  const phone = useIsPhone();
+
+  if (phone) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+        <span className="flex size-12 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+          <Wallet className="size-6" />
+        </span>
+        <h2 className="text-xl font-semibold tracking-tight">{t.sale.shiftAtCashier}</h2>
+        <p className="max-w-64 text-muted-foreground">{t.sale.shiftAtCashierHint}</p>
+      </div>
+    );
+  }
+
   return (
-    <div className="flex flex-1 items-center justify-center p-8">
-      <div className="w-full max-w-md space-y-6 rounded-2xl border border-border bg-card p-8 shadow-xs">
+    <div className="flex flex-1 items-center justify-center p-4 md:p-8">
+      <div className="w-full max-w-md space-y-6 rounded-2xl border border-border bg-card p-6 shadow-xs md:p-8">
         <span className="flex size-12 items-center justify-center rounded-xl bg-muted text-muted-foreground">
           <Wallet className="size-6" />
         </span>

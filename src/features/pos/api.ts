@@ -8,11 +8,14 @@ import type {
   ManagerAuthorization,
   NewOrderItem,
   Order,
+  OrderHeader,
+  UpdateOrderBody,
   PaymentResult,
 } from "@/lib/api/types";
 import { toItemBody } from "@/lib/api/types";
 import { useSessionStore } from "@/lib/auth/session-store";
 import { IdempotencyKeeper, newId, runCommand, type CommandContext } from "@/lib/mutations/command";
+import { POS_CONFIG } from "@/config/pos";
 import { usePosUi } from "./ui-store";
 
 const storeId = () => {
@@ -28,6 +31,7 @@ export const keys = {
   menu: ["menu", "counter"] as const,
   paymentMethods: ["payment-methods"] as const,
   openOrders: ["orders", "open"] as const,
+  floor: ["floor"] as const,
   order: (id: string) => ["order", id] as const,
 };
 
@@ -186,11 +190,29 @@ export function useOpenOrders() {
     queryFn: () =>
       unwrap(
         api.GET("/api/v1/stores/{storeId}/orders", {
-          params: { path: { storeId: storeId() }, query: { status: "open", channel: "counter" } },
+          params: { path: { storeId: storeId() }, query: { status: "open" } },
         }),
-      ).then((r) => r.data),
-    refetchInterval: 15_000,
+      ).then((r) => r.data.filter((o) => o.channel === "counter" || o.channel === "table")),
+    refetchInterval: POS_CONFIG.pollSeconds * 1000,
   });
+}
+
+/** El salón: mesas por área con su estado. Se consulta cada cierto tiempo y tras cada cambio. */
+export function useFloor() {
+  return useQuery({
+    queryKey: keys.floor,
+    queryFn: () =>
+      unwrap(api.GET("/api/v1/stores/{storeId}/floor", { params: { path: { storeId: storeId() } } })),
+    refetchInterval: POS_CONFIG.pollSeconds * 1000,
+  });
+}
+
+/** Nombre de cada mesa por id (la cuenta solo trae `tableId`). */
+export function useTableNames(): Map<string, string> {
+  const { data } = useFloor();
+  const names = new Map<string, string>();
+  for (const area of data?.areas ?? []) for (const table of area.tables) names.set(table.id, table.name);
+  return names;
 }
 
 export function useOrder(id: string | null) {
@@ -206,6 +228,7 @@ function useOrderUpdated() {
   return (order: Order) => {
     qc.setQueryData(keys.order(order.id), order);
     qc.invalidateQueries({ queryKey: keys.openOrders });
+    qc.invalidateQueries({ queryKey: keys.floor });
   };
 }
 
@@ -217,12 +240,19 @@ export function useAddItems() {
   const updated = useOrderUpdated();
   const setActive = usePosUi((s) => s.setActiveOrder);
   return useCommand(
-    async (vars: { orderId: string | null; items: NewOrderItem[]; newOrderId?: string }, ctx) => {
+    async (vars: { orderId: string | null; items: NewOrderItem[]; newOrderId?: string; header?: OrderHeader }, ctx) => {
       if (!vars.orderId) {
+        const { tableId, referenceLabel } = vars.header ?? {};
         return unwrap(
           api.POST("/api/v1/stores/{storeId}/orders", {
             params: { path: { storeId: storeId() }, header: idem(ctx) },
-            body: { id: vars.newOrderId, channel: "counter", items: vars.items.map(toItemBody) },
+            body: {
+              id: vars.newOrderId,
+              channel: tableId ? "table" : "counter",
+              tableId: tableId || undefined,
+              referenceLabel: referenceLabel?.trim() || undefined,
+              items: vars.items.map(toItemBody),
+            },
           }),
         );
       }
@@ -243,12 +273,23 @@ export function useAddItems() {
 }
 
 /** Variables de `useAddItems` con ids generados una vez (para que un reintento use los mismos). */
-export function addItemsVars(orderId: string | null, items: Omit<NewOrderItem, "id">[]) {
+export function addItemsVars(orderId: string | null, items: Omit<NewOrderItem, "id">[], header?: OrderHeader) {
   return {
     orderId,
+    header: orderId ? undefined : header,
     newOrderId: orderId ? undefined : newId(),
     items: items.map((i) => ({ ...i, id: newId() })),
   };
+}
+
+/** Mesa y nombre de una cuenta ya abierta. */
+export function useUpdateOrder() {
+  const updated = useOrderUpdated();
+  return useMutation({
+    mutationFn: (vars: { orderId: string; patch: UpdateOrderBody }) =>
+      unwrap(api.PATCH("/api/v1/orders/{id}", { params: { path: { id: vars.orderId } }, body: vars.patch })),
+    onSuccess: updated,
+  });
 }
 
 export function useUpdateItem() {
@@ -331,6 +372,7 @@ export function useCloseOrder() {
       onSuccess: (order: Order) => {
         qc.setQueryData(keys.order(order.id), order);
         qc.invalidateQueries({ queryKey: keys.openOrders });
+        qc.invalidateQueries({ queryKey: keys.floor });
       },
     },
   );

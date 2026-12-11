@@ -59,13 +59,17 @@ async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBReq
   });
 }
 
+// Al renderizar en el servidor no hay IndexedDB: la sesión solo vive en el navegador.
+const hasIdb = () => typeof indexedDB !== "undefined";
+
 const indexedDbStorage: StateStorage = {
-  getItem: async (name) => (await tx<string | undefined>("readonly", (s) => s.get(name))) ?? null,
+  getItem: async (name) =>
+    hasIdb() ? ((await tx<string | undefined>("readonly", (s) => s.get(name))) ?? null) : null,
   setItem: async (name, value) => {
-    await tx("readwrite", (s) => s.put(value, name));
+    if (hasIdb()) await tx("readwrite", (s) => s.put(value, name));
   },
   removeItem: async (name) => {
-    await tx("readwrite", (s) => s.delete(name));
+    if (hasIdb()) await tx("readwrite", (s) => s.delete(name));
   },
 };
 
