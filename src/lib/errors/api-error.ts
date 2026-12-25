@@ -74,6 +74,9 @@ const MENSAJES: Record<string, string> = {
   AUTHORIZATION_INVALID: "El código del encargado no es válido.",
   IDEMPOTENCY_IN_PROGRESS: "La operación anterior sigue en curso. Espera un momento.",
   DEVICE_NOT_POS: "Este dispositivo no es un POS.",
+  DEVICE_REVOKED: "Esta tablet fue revocada. Pide al administrador un código nuevo.",
+  DEVICE_UNAUTHORIZED: "Esta tablet no está registrada. Vincúlala de nuevo.",
+  DEVICE_PAIRING_CODE_INVALID: "Código inválido o vencido. Pide uno nuevo al administrador.",
   RATE_LIMITED: "Demasiadas peticiones. Espera un momento.",
 };
 

@@ -9,13 +9,13 @@ import type {
   NewOrderItem,
   Order,
   OrderHeader,
+  PairResult,
   UpdateOrderBody,
   PaymentResult,
 } from "@/lib/api/types";
 import { toItemBody } from "@/lib/api/types";
-import { useSessionStore } from "@/lib/auth/session-store";
+import { useSessionStore, type DeviceKind, type DeviceProfile } from "@/lib/auth/session-store";
 import { IdempotencyKeeper, newId, runCommand, type CommandContext } from "@/lib/mutations/command";
-import { POS_CONFIG } from "@/config/pos";
 import { usePosUi } from "./ui-store";
 
 const storeId = () => {
@@ -64,20 +64,33 @@ const idem = (ctx: CommandContext) => ({ "idempotency-key": ctx.idempotencyKey }
 
 // ---------------- Dispositivo y sesión ----------------
 
+/**
+ * Canjea el código de vinculación. No guarda nada: una tablet POS primero elige su perfil
+ * (principal o mesero) y recién ahí se guarda con `saveDevice`.
+ */
 export function usePairDevice() {
-  const setDevice = useSessionStore((s) => s.setDevice);
   return useMutation({
     mutationFn: (pairingCode: string) =>
       unwrap(api.POST("/api/v1/auth/devices/pair", { body: { pairingCode } })),
-    onSuccess: (r) =>
-      setDevice({
-        deviceId: r.deviceId,
-        storeId: r.storeId,
-        name: r.name,
-        numberPrefix: r.numberPrefix,
-        credential: r.credential,
-      }),
   });
+}
+
+export function saveDevice(r: PairResult, profile: DeviceProfile | null): void {
+  const kind: DeviceKind = r.kind === "kds" ? "kds" : "pos";
+  useSessionStore.getState().setDevice({
+    deviceId: r.deviceId,
+    kind,
+    profile: kind === "pos" ? (profile ?? "principal") : null,
+    storeId: r.storeId,
+    name: r.name,
+    numberPrefix: r.numberPrefix,
+    credential: r.credential,
+  });
+}
+
+/** El perfil «principal» cobra, abre la caja y arquea; el «mesero» no. */
+export function useCanCharge(): boolean {
+  return useSessionStore((s) => s.device?.kind === "pos" && s.device.profile !== "mesero");
 }
 
 export function useStaff() {
@@ -109,13 +122,16 @@ export function usePinLogin() {
 }
 
 export async function logout(): Promise<void> {
+  // Primero se cierra en pantalla: así ninguna query sale con el token que se va a revocar.
+  const token = useSessionStore.getState().session?.accessToken;
+  useSessionStore.getState().setSession(null);
+  usePosUi.getState().setActiveOrder(null);
+  if (!token) return;
   try {
-    await api.POST("/api/v1/auth/logout");
+    await api.POST("/api/v1/auth/logout", { headers: { Authorization: `Bearer ${token}` } });
   } catch {
     // sin red: igual se bloquea la tablet
   }
-  useSessionStore.getState().setSession(null);
-  usePosUi.getState().setActiveOrder(null);
 }
 
 // ---------------- Sede, turno y carta ----------------
@@ -193,17 +209,16 @@ export function useOpenOrders() {
           params: { path: { storeId: storeId() }, query: { status: "open" } },
         }),
       ).then((r) => r.data.filter((o) => o.channel === "counter" || o.channel === "table")),
-    refetchInterval: POS_CONFIG.pollSeconds * 1000,
+    // Sin sondeo: los eventos `order.*` del stream la invalidan (features/pos/realtime.ts).
   });
 }
 
-/** El salón: mesas por área con su estado. Se consulta cada cierto tiempo y tras cada cambio. */
+/** El salón: mesas por área con su estado. Lo refrescan `table.changed` y `order.*`. */
 export function useFloor() {
   return useQuery({
     queryKey: keys.floor,
     queryFn: () =>
       unwrap(api.GET("/api/v1/stores/{storeId}/floor", { params: { path: { storeId: storeId() } } })),
-    refetchInterval: POS_CONFIG.pollSeconds * 1000,
   });
 }
 

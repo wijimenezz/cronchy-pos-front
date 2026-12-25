@@ -9,7 +9,16 @@ import type { ItemSelection, MenuProduct, MenuSection, OrderItem } from "@/lib/a
 import { formatCOP } from "@/lib/money";
 import { cn } from "@/lib/utils";
 
-type Picks = Record<string, Record<string, number>>; // groupId → optionId → cantidad
+/**
+ * sección → optionId → cantidad. La sección es `kind:groupId`: un mismo grupo puede venir dos
+ * veces en la ficha (p. ej. «Salsa» incluida y «Salsa» adicional) y cada una se elige aparte.
+ */
+type Picks = Record<string, Record<string, number>>;
+
+export const sectionKey = (s: { kind: string; groupId: string }) => `${s.kind}:${s.groupId}`;
+
+/** La línea de la cuenta dice `mode` (`additional`); la ficha y el cuerpo dicen `kind` (`extra`). */
+const kindFromMode = (mode: string) => (mode === "additional" ? "extra" : mode);
 
 export type ProductChoice = {
   quantity: number;
@@ -24,12 +33,13 @@ const editable = (p: MenuProduct) => p.sections.filter((s) => s.kind !== "upsell
 const without = (o: Record<string, number>, key: string) =>
   Object.fromEntries(Object.entries(o).filter(([k]) => k !== key));
 
-const count = (picks: Picks, groupId: string) =>
-  Object.values(picks[groupId] ?? {}).reduce((a, n) => a + n, 0);
+const count = (picks: Picks, key: string) => Object.values(picks[key] ?? {}).reduce((a, n) => a + n, 0);
 
 function picksFromItem(item: OrderItem): Picks {
   const picks: Picks = {};
-  for (const m of item.modifiers) (picks[m.groupId] ??= {})[m.optionId] = m.quantity;
+  for (const m of item.modifiers) {
+    (picks[sectionKey({ kind: kindFromMode(m.mode), groupId: m.groupId })] ??= {})[m.optionId] = m.quantity;
+  }
   return picks;
 }
 
@@ -38,7 +48,7 @@ export function toSelections(product: MenuProduct, picks: Picks): ItemSelection[
     .map((s) => ({
       groupId: s.groupId,
       kind: s.kind as ItemSelection["kind"],
-      options: Object.entries(picks[s.groupId] ?? {})
+      options: Object.entries(picks[sectionKey(s)] ?? {})
         .filter(([, q]) => q > 0)
         .map(([optionId, quantity]) => ({ optionId, quantity })),
     }))
@@ -157,7 +167,7 @@ export function ProductDialog({
   const [isTakeaway, setTakeaway] = useState(item?.isTakeaway ?? defaultTakeaway);
 
   const sections = useMemo(() => (product ? editable(product) : []), [product]);
-  const incomplete = sections.some((s) => count(picks, s.groupId) < s.minSelect);
+  const incomplete = sections.some((s) => count(picks, sectionKey(s)) < s.minSelect);
 
   if (!product) return null;
 
@@ -183,10 +193,10 @@ export function ProductDialog({
         <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4 md:p-5">
           {sections.map((s) => (
             <SectionPicker
-              key={s.groupId}
+              key={sectionKey(s)}
               section={s}
-              picks={picks[s.groupId] ?? {}}
-              onChange={(next) => setPicks((p) => ({ ...p, [s.groupId]: next }))}
+              picks={picks[sectionKey(s)] ?? {}}
+              onChange={(next) => setPicks((p) => ({ ...p, [sectionKey(s)]: next }))}
             />
           ))}
 

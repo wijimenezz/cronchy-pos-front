@@ -14,6 +14,17 @@ export const t = {
     subtitle: "Escribe el código de vinculación que te dio el administrador. Se usa una sola vez.",
     code: "Código de vinculación",
     submit: "Vincular",
+    profileTitle: "¿Cómo se usará este aparato?",
+    profileSubtitle: "Se puede cambiar volviendo a vincular.",
+    principal: "Caja principal",
+    principalHint: "Vende, cobra, abre la caja y hace el arqueo.",
+    mesero: "Mesero",
+    meseroHint: "Toma pedidos, consulta, envía a cocina e imprime. No cobra.",
+  },
+  kds: {
+    title: "Cocina",
+    soon: "Esta tablet es de cocina. La pantalla de comandas llega en la fase del KDS.",
+    unpair: "Desvincular",
   },
   login: {
     who: "¿Quién atiende?",

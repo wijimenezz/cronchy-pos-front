@@ -2,22 +2,21 @@
 
 import { Loader2, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useOpenShift, useStore } from "@/features/pos/api";
+import { useCanCharge, useOpenShift, useStore } from "@/features/pos/api";
 import { t } from "@/i18n/es";
 import { mensajeDeError } from "@/lib/errors/api-error";
 import { formatCOP } from "@/lib/money";
-import { useIsPhone } from "@/lib/use-media-query";
 
 /**
  * Sin turno abierto no se vende (`CASH_SHIFT_NOT_OPEN`). La base la define la sede.
- * En el teléfono (modo mesero) el turno no se abre: se espera a que lo abra la caja.
+ * En un aparato con perfil «mesero» el turno no se abre: se espera a que lo abra la caja.
  */
 export function OpenShiftPanel() {
   const { data: store } = useStore();
   const open = useOpenShift();
-  const phone = useIsPhone();
+  const canCharge = useCanCharge();
 
-  if (phone) {
+  if (!canCharge) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
         <span className="flex size-12 items-center justify-center rounded-xl bg-muted text-muted-foreground">

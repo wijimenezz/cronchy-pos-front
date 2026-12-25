@@ -15,6 +15,6 @@ export function useMediaQuery(query: string): boolean {
   );
 }
 
-/** Teléfono (< 768 px, el `md` de Tailwind): modo mesero, sin cobro ni caja. */
+/** Teléfono (< 768 px, el `md` de Tailwind): diseño compacto. Si cobra lo decide el perfil (`useCanCharge`). */
 export const PHONE_QUERY = "(max-width: 767px)";
 export const useIsPhone = () => useMediaQuery(PHONE_QUERY);

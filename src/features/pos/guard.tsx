@@ -6,16 +6,17 @@ import { useSessionStore } from "@/lib/auth/session-store";
 
 /**
  * A qué pantalla pertenece la tablet según su estado:
- * sin vincular → /vincular · sin sesión → /entrar · con sesión → /venta
+ * sin vincular → /vincular · cocina → /cocina (sin PIN) · sin sesión → /entrar · con sesión → /venta
  */
-export type Stage = "pair" | "login" | "sale";
+export type Stage = "pair" | "kitchen" | "login" | "sale";
 
-const ROUTE: Record<Stage, string> = { pair: "/vincular", login: "/entrar", sale: "/venta" };
+const ROUTE: Record<Stage, string> = { pair: "/vincular", kitchen: "/cocina", login: "/entrar", sale: "/venta" };
 
 export function useStage(): Stage | null {
   const { hydrated, device, session } = useSessionStore();
   if (!hydrated) return null;
   if (!device) return "pair";
+  if (device.kind === "kds") return "kitchen";
   if (!session) return "login";
   return "sale";
 }

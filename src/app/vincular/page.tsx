@@ -1,12 +1,14 @@
 "use client";
 
-import { Loader2, Tablet } from "lucide-react";
+import { Loader2, Smartphone, Tablet } from "lucide-react";
 import { useState } from "react";
 import { AuthShell } from "@/components/pos/auth-shell";
 import { Button } from "@/components/ui/button";
-import { usePairDevice } from "@/features/pos/api";
+import { saveDevice, usePairDevice } from "@/features/pos/api";
 import { StageGate } from "@/features/pos/guard";
 import { t } from "@/i18n/es";
+import type { PairResult } from "@/lib/api/types";
+import type { DeviceProfile } from "@/lib/auth/session-store";
 import { mensajeDeError } from "@/lib/errors/api-error";
 
 /** `k7qm3xpa` → `K7QM-3XPA` mientras se escribe. */
@@ -15,17 +17,62 @@ function formatCode(raw: string): string {
   return clean.length > 4 ? `${clean.slice(0, 4)}-${clean.slice(4)}` : clean;
 }
 
+const PROFILES: { value: DeviceProfile; icon: typeof Tablet; title: string; hint: string }[] = [
+  { value: "principal", icon: Tablet, title: t.pair.principal, hint: t.pair.principalHint },
+  { value: "mesero", icon: Smartphone, title: t.pair.mesero, hint: t.pair.meseroHint },
+];
+
+/** Segundo paso, solo en un POS: qué puede hacer este aparato. Se guarda en él. */
+function ProfileStep({ paired }: { paired: PairResult }) {
+  return (
+    <div className="w-full max-w-md space-y-6">
+      <div className="space-y-2">
+        <h2 className="text-2xl font-semibold tracking-tight">{t.pair.profileTitle}</h2>
+        <p className="text-muted-foreground">
+          {paired.name}
+          {paired.numberPrefix ? ` · ${paired.numberPrefix}` : ""}. {t.pair.profileSubtitle}
+        </p>
+      </div>
+      <div className="grid gap-3">
+        {PROFILES.map(({ value, icon: Icon, title, hint }) => (
+          <button
+            key={value}
+            type="button"
+            onClick={() => saveDevice(paired, value)}
+            className="flex items-start gap-4 rounded-xl border border-border bg-card p-5 text-left transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none"
+          >
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+              <Icon className="size-5" />
+            </span>
+            <span className="space-y-1">
+              <span className="block text-lg font-medium">{title}</span>
+              <span className="block text-sm text-muted-foreground">{hint}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function PairForm() {
   const [code, setCode] = useState("");
+  const [paired, setPaired] = useState<PairResult | null>(null);
   const pair = usePairDevice();
   const ready = code.replace("-", "").length === 8;
+
+  if (paired) return <ProfileStep paired={paired} />;
 
   return (
     <form
       className="w-full max-w-md space-y-8"
       onSubmit={(e) => {
         e.preventDefault();
-        if (ready) pair.mutate(code);
+        if (!ready) return;
+        pair.mutate(code, {
+          // La cocina no tiene perfil: se guarda y va directo a /cocina.
+          onSuccess: (r) => (r.kind === "kds" ? saveDevice(r, null) : setPaired(r)),
+        });
       }}
     >
       <div className="space-y-2">

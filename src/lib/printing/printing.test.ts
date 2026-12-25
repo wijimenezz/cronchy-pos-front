@@ -19,6 +19,8 @@ const ticket: KitchenTicket = {
   channel: "counter",
   tableName: null,
   referenceLabel: "Camila",
+  neighborhoodName: null,
+  payment: null,
   externalRef: null,
   customerName: null,
   notes: null,

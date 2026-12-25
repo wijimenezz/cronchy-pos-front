@@ -9,6 +9,7 @@ import {
   addItemsVars,
   logout,
   useAddItems,
+  useCanCharge,
   useCurrentShift,
   useMenu,
   useOpenOrders,
@@ -21,6 +22,7 @@ import {
   useUpdateOrder,
   useVoidItem,
 } from "@/features/pos/api";
+import { useStoreEvents } from "@/features/pos/realtime";
 import { StageGate } from "@/features/pos/guard";
 import { usePosUi } from "@/features/pos/ui-store";
 import { KitchenTicketDialog, ReceiptDialog, VoidDialog } from "@/features/sale/dialogs";
@@ -66,7 +68,9 @@ function Sale() {
   const voidItem = useVoidItem();
   const updateOrder = useUpdateOrder();
 
+  // El ancho decide el diseño (teléfono o tablet); el perfil del aparato decide si cobra.
   const phone = useIsPhone();
+  const canCharge = useCanCharge();
   const [drawer, setDrawer] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [floorMode, setFloorMode] = useState<FloorMode | null>(null);
@@ -75,6 +79,8 @@ function Sale() {
   const [voiding, setVoiding] = useState<OrderItem | null>(null);
   const [paying, setPaying] = useState(false);
   const [receiptFor, setReceiptFor] = useState<string | null>(null);
+
+  useStoreEvents();
 
   const lock = useCallback(() => void logout(), []);
   useIdleLock(POS_CONFIG.idleLockMinutes, lock);
@@ -157,21 +163,21 @@ function Sale() {
         e.preventDefault();
         document.getElementById(SEARCH_INPUT_ID)?.focus();
       }
-      if (e.key === "F2" && !phone && current && current.balance > 0) {
+      if (e.key === "F2" && canCharge && current && current.balance > 0) {
         e.preventDefault();
         setPaying(true);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [current, phone]);
+  }, [current, canCharge]);
 
   const label = [header.tableName, header.displayNumber ? `#${header.displayNumber}` : t.sale.newAccount].filter(Boolean).join(" · ");
 
   const orderPanel = (className?: string) => (
     <OrderPanel
       className={className}
-      canCharge={!phone}
+      canCharge={canCharge}
       order={current}
       header={header}
       mode={serviceMode}
@@ -299,7 +305,7 @@ function Sale() {
       <KitchenTicketDialog ticket={ticket} order={current} onClose={() => setTicket(null)} />
       <VoidDialog key={`void:${voiding?.id ?? "none"}`} item={voiding} pending={voidItem.isPending} onClose={() => setVoiding(null)} onConfirm={startVoid} />
       <ReceiptDialog orderId={receiptFor} onClose={() => setReceiptFor(null)} />
-      {!phone && (
+      {canCharge && (
         <PaymentDialog
           key={paying ? `pay:${current?.id}` : "closed"}
           order={current}

@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "api:types": "openapi-typescript src/lib/api/openapi.json -o src/lib/api/schema.d.ts"
+    "dev:setup": "node --env-file-if-exists=.env.local scripts/dev-setup.mts",
+    "api:types": "node scripts/fix-openapi.mjs && openapi-typescript src/lib/api/openapi.json -o src/lib/api/schema.d.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.7",
