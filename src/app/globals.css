@@ -143,4 +143,23 @@
   .money {
     font-variant-numeric: tabular-nums;
   }
+  /* Teléfono: 16 px en los campos para que el navegador no haga zoom al escribir. */
+  @media (max-width: 767px) {
+    input,
+    textarea,
+    select {
+      font-size: 16px;
+    }
+  }
+}
+
+/* Barras pegadas abajo: no quedan bajo la barra de gestos ni la muesca. */
+@utility pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
 }

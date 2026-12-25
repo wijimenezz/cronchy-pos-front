@@ -54,7 +54,8 @@ export function refreshSession(): Promise<Session | null> {
         body: JSON.stringify({ refreshToken: session.refreshToken }),
       });
       if (!res.ok) {
-        useSessionStore.getState().setSession(null);
+        if (await isDeviceRejected(res)) useSessionStore.getState().setDevice(null);
+        else useSessionStore.getState().setSession(null);
         return null;
       }
       const body = (await res.json()) as { accessToken: string; expiresIn: number; refreshToken?: string; refreshExpiresAt?: string };
@@ -78,6 +79,22 @@ export function refreshSession(): Promise<Session | null> {
 
 const REFRESH_MARGIN_MS = 60_000;
 
+/**
+ * La credencial de la tablet ya no sirve:
+ * - `401 DEVICE_REVOKED`: el admin la revocó;
+ * - `401 DEVICE_UNAUTHORIZED`: no existe (en local pasa tras `db:reset`).
+ * En los dos casos hay que vincular de nuevo.
+ */
+export async function isDeviceRejected(response: Response): Promise<boolean> {
+  if (response.status !== 401) return false;
+  try {
+    const body = (await response.clone().json()) as { code?: string };
+    return body?.code === "DEVICE_REVOKED" || body?.code === "DEVICE_UNAUTHORIZED";
+  } catch {
+    return false;
+  }
+}
+
 const authMiddleware: Middleware = {
   async onRequest({ request }) {
     if (request.headers.has("Authorization")) return request;
@@ -90,8 +107,14 @@ const authMiddleware: Middleware = {
     return request;
   },
   async onResponse({ request, response }) {
+    if (response.status !== 401) return response;
+    // Tablet revocada o desconocida: se olvida la credencial y vuelve a «vincular».
+    if (await isDeviceRejected(response)) {
+      useSessionStore.getState().setDevice(null);
+      return response;
+    }
     // Token vencido o revocado: la tablet vuelve a la lista de personal.
-    if (response.status === 401 && request.headers.get("Authorization")?.startsWith("Bearer ")) {
+    if (request.headers.get("Authorization")?.startsWith("Bearer ")) {
       useSessionStore.getState().setSession(null);
     }
     return response;

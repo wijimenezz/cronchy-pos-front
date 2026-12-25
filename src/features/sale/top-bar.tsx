@@ -1,6 +1,6 @@
 "use client";
 
-import { Clock, Lock, Plus, Receipt, Wifi, WifiOff } from "lucide-react";
+import { Clock, LayoutGrid, Lock, Menu, Plus, Receipt, Wifi, WifiOff } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -8,6 +8,7 @@ import { t } from "@/i18n/es";
 import type { OrderSummary } from "@/lib/api/types";
 import { formatCOP } from "@/lib/money";
 import { duracionCorta, horaCorta, minutosDesde } from "@/lib/time";
+import { useIsPhone } from "@/lib/use-media-query";
 import { cn } from "@/lib/utils";
 
 function subscribeOnline(cb: () => void) {
@@ -24,7 +25,7 @@ function useOnline() {
 }
 
 /** Re-render cada 30 s para que los tiempos de las cuentas avancen. */
-function useTick(ms = 30_000) {
+export function useTick(ms = 30_000) {
   const [, set] = useState(0);
   useEffect(() => {
     const id = setInterval(() => set((n) => n + 1), ms);
@@ -33,7 +34,7 @@ function useTick(ms = 30_000) {
 }
 
 /** Verde hasta 15 min, ámbar hasta 30, rojo después: cuánto lleva esperando la cuenta. */
-function ageTone(min: number) {
+export function ageTone(min: number) {
   if (min >= 30) return "text-destructive";
   if (min >= 15) return "text-warning";
   return "text-muted-foreground";
@@ -46,10 +47,12 @@ export function OrdersDrawer({
   activeId,
   onSelect,
   onNew,
+  tableNames,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   orders: OrderSummary[];
+  tableNames: Map<string, string>;
   activeId: string | null;
   onSelect: (id: string) => void;
   onNew: () => void;
@@ -57,17 +60,17 @@ export function OrdersDrawer({
   useTick();
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="left" className="w-[420px] gap-0 p-0 sm:max-w-[420px]">
+      <SheetContent side="left" className="gap-0 p-0 data-[side=left]:w-full data-[side=left]:sm:w-[420px] data-[side=left]:sm:max-w-[420px]">
         <SheetHeader className="border-b border-border p-4">
           <SheetTitle>{t.sale.openOrders}</SheetTitle>
-          <SheetDescription>{orders.length} abiertas en mostrador</SheetDescription>
+          <SheetDescription>{orders.length === 1 ? "1 abierta" : `${orders.length} abiertas`}</SheetDescription>
         </SheetHeader>
         <div className="p-3">
           <Button className="h-12 w-full" variant="outline" onClick={onNew}>
             <Plus /> {t.sale.newOrder}
           </Button>
         </div>
-        <ul className="grid min-h-0 flex-1 auto-rows-min grid-cols-2 gap-2 overflow-y-auto p-3 pt-0">
+        <ul className="grid min-h-0 flex-1 auto-rows-min grid-cols-2 gap-2 overflow-y-auto p-3 pt-0 pb-safe">
           {orders.map((o) => {
             const min = minutosDesde(o.createdAt);
             return (
@@ -86,7 +89,9 @@ export function OrdersDrawer({
                       {duracionCorta(min)}
                     </span>
                   </span>
-                  <span className="line-clamp-1 text-sm text-muted-foreground">{o.referenceLabel ?? "Mostrador"}</span>
+                  <span className="line-clamp-1 text-sm text-muted-foreground">
+                    {[o.tableId ? tableNames.get(o.tableId) : null, o.referenceLabel].filter(Boolean).join(" · ") || t.sale.counter}
+                  </span>
                   <span className="text-lg font-semibold tabular-nums">{formatCOP(o.total)}</span>
                 </button>
               </li>
@@ -99,54 +104,130 @@ export function OrdersDrawer({
   );
 }
 
-export function TopBar({
-  storeName,
-  shiftOpenedAt,
-  userName,
-  openCount,
-  onOrders,
-  onNew,
-  onLock,
-}: {
+type TopBarProps = {
   storeName: string | undefined;
   shiftOpenedAt: string | null;
   userName: string | undefined;
   openCount: number;
+  hasShift: boolean;
+  /** La cuenta en pantalla («Mesa 2 · #T1-014»), para el teléfono. */
+  currentLabel: string;
   onOrders: () => void;
+  onFloor: () => void;
   onNew: () => void;
   onLock: () => void;
-}) {
+};
+
+function OnlineBadge() {
   const online = useOnline();
   return (
-    <header className="flex h-16 shrink-0 items-center gap-3 border-b border-border bg-card px-3">
-      <Button variant="outline" className="h-11 gap-2 px-3" onClick={onOrders}>
-        <Receipt />
-        {t.sale.openOrders}
-        <span className="rounded-full bg-foreground px-2 text-xs font-semibold text-background tabular-nums">{openCount}</span>
-      </Button>
-      <Button variant="ghost" className="h-11" onClick={onNew}>
-        <Plus /> {t.sale.newOrder}
-      </Button>
+    <span
+      className={cn("flex shrink-0 items-center gap-1.5 text-xs font-medium", online ? "text-muted-foreground" : "text-destructive")}
+      title={online ? t.app.online : t.app.offline}
+    >
+      {online ? <Wifi className="size-4" /> : <WifiOff className="size-4" />}
+      {!online && t.app.offline}
+    </span>
+  );
+}
 
-      <div className="mx-auto flex items-center gap-3 text-sm">
-        <span className="font-semibold">{storeName}</span>
-        {shiftOpenedAt && (
-          <span className="rounded-full bg-success-soft px-2.5 py-0.5 text-xs font-medium text-success">
-            {t.shift.openSince(horaCorta(shiftOpenedAt))}
+function OpenCount({ n }: { n: number }) {
+  return <span className="rounded-full bg-foreground px-2 text-xs font-semibold text-background tabular-nums">{n}</span>;
+}
+
+/** Teléfono: menú lateral con las acciones, la cuenta en pantalla al centro y el salón a mano. */
+function PhoneTopBar(p: TopBarProps) {
+  const [menu, setMenu] = useState(false);
+  const run = (fn: () => void) => () => {
+    setMenu(false);
+    fn();
+  };
+  return (
+    <header className="flex h-14 shrink-0 items-center gap-1 border-b border-border bg-card px-1.5">
+      <Button variant="ghost" size="icon-lg" aria-label="Menú" onClick={() => setMenu(true)}>
+        <Menu />
+      </Button>
+      <div className="min-w-0 flex-1 px-1">
+        <p className="truncate text-sm font-semibold">{p.hasShift ? p.currentLabel : p.storeName}</p>
+        <p className="truncate text-xs text-muted-foreground">{p.userName}</p>
+      </div>
+      <OnlineBadge />
+      {p.hasShift && (
+        <Button variant="ghost" size="icon-lg" aria-label={t.floor.title} onClick={p.onFloor}>
+          <LayoutGrid />
+        </Button>
+      )}
+
+      <Sheet open={menu} onOpenChange={setMenu}>
+        <SheetContent side="left" className="gap-0 p-0 data-[side=left]:w-[85vw] data-[side=left]:max-w-80">
+          <SheetHeader className="border-b border-border p-4 text-left">
+            <SheetTitle>{p.storeName}</SheetTitle>
+            <SheetDescription>
+              {p.userName}
+              {p.shiftOpenedAt && ` · ${t.shift.openSince(horaCorta(p.shiftOpenedAt))}`}
+            </SheetDescription>
+          </SheetHeader>
+          <nav className="flex flex-1 flex-col gap-1 p-3">
+            {p.hasShift && (
+              <>
+                <Button variant="ghost" className="h-12 justify-start gap-3 text-base" onClick={run(p.onOrders)}>
+                  <Receipt /> {t.sale.openOrders} <OpenCount n={p.openCount} />
+                </Button>
+                <Button variant="ghost" className="h-12 justify-start gap-3 text-base" onClick={run(p.onFloor)}>
+                  <LayoutGrid /> {t.floor.title}
+                </Button>
+                <Button variant="ghost" className="h-12 justify-start gap-3 text-base" onClick={run(p.onNew)}>
+                  <Plus /> {t.sale.newOrder}
+                </Button>
+              </>
+            )}
+          </nav>
+          <div className="border-t border-border p-3 pb-safe">
+            <Button variant="outline" className="h-12 w-full gap-2 text-base" onClick={run(p.onLock)}>
+              <Lock /> {t.app.lock}
+            </Button>
+          </div>
+        </SheetContent>
+      </Sheet>
+    </header>
+  );
+}
+
+export function TopBar(p: TopBarProps) {
+  const phone = useIsPhone();
+  if (phone) return <PhoneTopBar {...p} />;
+  return (
+    <header className="flex h-16 shrink-0 items-center gap-2 border-b border-border bg-card px-3 lg:gap-3">
+      {p.hasShift && (
+        <>
+          <Button variant="outline" className="h-11 gap-2 px-3" onClick={p.onOrders} aria-label={t.sale.openOrders}>
+            <Receipt />
+            <span className="hidden lg:inline">{t.sale.openOrders}</span>
+            <OpenCount n={p.openCount} />
+          </Button>
+          <Button variant="outline" className="h-11 gap-2 px-3" onClick={p.onFloor}>
+            <LayoutGrid />
+            {t.floor.title}
+          </Button>
+          <Button variant="ghost" className="h-11" onClick={p.onNew} aria-label={t.sale.newOrder}>
+            <Plus /> <span className="hidden lg:inline">{t.sale.newOrder}</span>
+          </Button>
+        </>
+      )}
+
+      <div className="mx-auto flex min-w-0 items-center gap-3 text-sm">
+        <span className="truncate font-semibold">{p.storeName}</span>
+        {p.shiftOpenedAt && (
+          <span className="hidden shrink-0 rounded-full bg-success-soft px-2.5 py-0.5 text-xs font-medium text-success lg:inline">
+            {t.shift.openSince(horaCorta(p.shiftOpenedAt))}
           </span>
         )}
       </div>
 
-      <span
-        className={cn("flex items-center gap-1.5 text-xs font-medium", online ? "text-muted-foreground" : "text-destructive")}
-        title={online ? t.app.online : t.app.offline}
-      >
-        {online ? <Wifi className="size-4" /> : <WifiOff className="size-4" />}
-        {!online && t.app.offline}
-      </span>
-      <span className="text-sm text-muted-foreground">{userName}</span>
-      <Button variant="outline" className="h-11" onClick={onLock}>
-        <Lock /> {t.app.lock}
+      <OnlineBadge />
+      <span className="hidden text-sm text-muted-foreground lg:inline">{p.userName}</span>
+      <Button variant="outline" className="h-11" onClick={p.onLock} aria-label={t.app.lock}>
+        <Lock /> <span className="hidden lg:inline">{t.app.lock}</span>
       </Button>
     </header>
   );

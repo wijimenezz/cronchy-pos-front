@@ -90,17 +90,17 @@ export function ManagerAuthDialog() {
   return (
     <Dialog open={!!pending} onOpenChange={(open) => !open && finish(null)}>
       <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
+        <DialogHeader className="text-left">
           <DialogTitle className="flex items-center gap-2">
             <ShieldCheck className="size-5 text-muted-foreground" /> {t.manager.title}
           </DialogTitle>
           <DialogDescription>{pending?.action}</DialogDescription>
         </DialogHeader>
 
-        <div className="grid grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
           <div className="space-y-2">
             <p className="text-sm font-medium">{t.manager.who}</p>
-            <div className="grid gap-2">
+            <div className="grid grid-cols-2 gap-2 md:grid-cols-1">
               {staff?.map((m) => (
                 <button
                   key={m.id}

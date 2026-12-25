@@ -8,10 +8,13 @@ import type {
   ManagerAuthorization,
   NewOrderItem,
   Order,
+  OrderHeader,
+  PairResult,
+  UpdateOrderBody,
   PaymentResult,
 } from "@/lib/api/types";
 import { toItemBody } from "@/lib/api/types";
-import { useSessionStore } from "@/lib/auth/session-store";
+import { useSessionStore, type DeviceKind, type DeviceProfile } from "@/lib/auth/session-store";
 import { IdempotencyKeeper, newId, runCommand, type CommandContext } from "@/lib/mutations/command";
 import { usePosUi } from "./ui-store";
 
@@ -28,6 +31,7 @@ export const keys = {
   menu: ["menu", "counter"] as const,
   paymentMethods: ["payment-methods"] as const,
   openOrders: ["orders", "open"] as const,
+  floor: ["floor"] as const,
   order: (id: string) => ["order", id] as const,
 };
 
@@ -60,20 +64,33 @@ const idem = (ctx: CommandContext) => ({ "idempotency-key": ctx.idempotencyKey }
 
 // ---------------- Dispositivo y sesión ----------------
 
+/**
+ * Canjea el código de vinculación. No guarda nada: una tablet POS primero elige su perfil
+ * (principal o mesero) y recién ahí se guarda con `saveDevice`.
+ */
 export function usePairDevice() {
-  const setDevice = useSessionStore((s) => s.setDevice);
   return useMutation({
     mutationFn: (pairingCode: string) =>
       unwrap(api.POST("/api/v1/auth/devices/pair", { body: { pairingCode } })),
-    onSuccess: (r) =>
-      setDevice({
-        deviceId: r.deviceId,
-        storeId: r.storeId,
-        name: r.name,
-        numberPrefix: r.numberPrefix,
-        credential: r.credential,
-      }),
   });
+}
+
+export function saveDevice(r: PairResult, profile: DeviceProfile | null): void {
+  const kind: DeviceKind = r.kind === "kds" ? "kds" : "pos";
+  useSessionStore.getState().setDevice({
+    deviceId: r.deviceId,
+    kind,
+    profile: kind === "pos" ? (profile ?? "principal") : null,
+    storeId: r.storeId,
+    name: r.name,
+    numberPrefix: r.numberPrefix,
+    credential: r.credential,
+  });
+}
+
+/** El perfil «principal» cobra, abre la caja y arquea; el «mesero» no. */
+export function useCanCharge(): boolean {
+  return useSessionStore((s) => s.device?.kind === "pos" && s.device.profile !== "mesero");
 }
 
 export function useStaff() {
@@ -105,13 +122,16 @@ export function usePinLogin() {
 }
 
 export async function logout(): Promise<void> {
+  // Primero se cierra en pantalla: así ninguna query sale con el token que se va a revocar.
+  const token = useSessionStore.getState().session?.accessToken;
+  useSessionStore.getState().setSession(null);
+  usePosUi.getState().setActiveOrder(null);
+  if (!token) return;
   try {
-    await api.POST("/api/v1/auth/logout");
+    await api.POST("/api/v1/auth/logout", { headers: { Authorization: `Bearer ${token}` } });
   } catch {
     // sin red: igual se bloquea la tablet
   }
-  useSessionStore.getState().setSession(null);
-  usePosUi.getState().setActiveOrder(null);
 }
 
 // ---------------- Sede, turno y carta ----------------
@@ -186,11 +206,28 @@ export function useOpenOrders() {
     queryFn: () =>
       unwrap(
         api.GET("/api/v1/stores/{storeId}/orders", {
-          params: { path: { storeId: storeId() }, query: { status: "open", channel: "counter" } },
+          params: { path: { storeId: storeId() }, query: { status: "open" } },
         }),
-      ).then((r) => r.data),
-    refetchInterval: 15_000,
+      ).then((r) => r.data.filter((o) => o.channel === "counter" || o.channel === "table")),
+    // Sin sondeo: los eventos `order.*` del stream la invalidan (features/pos/realtime.ts).
   });
+}
+
+/** El salón: mesas por área con su estado. Lo refrescan `table.changed` y `order.*`. */
+export function useFloor() {
+  return useQuery({
+    queryKey: keys.floor,
+    queryFn: () =>
+      unwrap(api.GET("/api/v1/stores/{storeId}/floor", { params: { path: { storeId: storeId() } } })),
+  });
+}
+
+/** Nombre de cada mesa por id (la cuenta solo trae `tableId`). */
+export function useTableNames(): Map<string, string> {
+  const { data } = useFloor();
+  const names = new Map<string, string>();
+  for (const area of data?.areas ?? []) for (const table of area.tables) names.set(table.id, table.name);
+  return names;
 }
 
 export function useOrder(id: string | null) {
@@ -206,6 +243,7 @@ function useOrderUpdated() {
   return (order: Order) => {
     qc.setQueryData(keys.order(order.id), order);
     qc.invalidateQueries({ queryKey: keys.openOrders });
+    qc.invalidateQueries({ queryKey: keys.floor });
   };
 }
 
@@ -217,12 +255,19 @@ export function useAddItems() {
   const updated = useOrderUpdated();
   const setActive = usePosUi((s) => s.setActiveOrder);
   return useCommand(
-    async (vars: { orderId: string | null; items: NewOrderItem[]; newOrderId?: string }, ctx) => {
+    async (vars: { orderId: string | null; items: NewOrderItem[]; newOrderId?: string; header?: OrderHeader }, ctx) => {
       if (!vars.orderId) {
+        const { tableId, referenceLabel } = vars.header ?? {};
         return unwrap(
           api.POST("/api/v1/stores/{storeId}/orders", {
             params: { path: { storeId: storeId() }, header: idem(ctx) },
-            body: { id: vars.newOrderId, channel: "counter", items: vars.items.map(toItemBody) },
+            body: {
+              id: vars.newOrderId,
+              channel: tableId ? "table" : "counter",
+              tableId: tableId || undefined,
+              referenceLabel: referenceLabel?.trim() || undefined,
+              items: vars.items.map(toItemBody),
+            },
           }),
         );
       }
@@ -243,12 +288,23 @@ export function useAddItems() {
 }
 
 /** Variables de `useAddItems` con ids generados una vez (para que un reintento use los mismos). */
-export function addItemsVars(orderId: string | null, items: Omit<NewOrderItem, "id">[]) {
+export function addItemsVars(orderId: string | null, items: Omit<NewOrderItem, "id">[], header?: OrderHeader) {
   return {
     orderId,
+    header: orderId ? undefined : header,
     newOrderId: orderId ? undefined : newId(),
     items: items.map((i) => ({ ...i, id: newId() })),
   };
+}
+
+/** Mesa y nombre de una cuenta ya abierta. */
+export function useUpdateOrder() {
+  const updated = useOrderUpdated();
+  return useMutation({
+    mutationFn: (vars: { orderId: string; patch: UpdateOrderBody }) =>
+      unwrap(api.PATCH("/api/v1/orders/{id}", { params: { path: { id: vars.orderId } }, body: vars.patch })),
+    onSuccess: updated,
+  });
 }
 
 export function useUpdateItem() {
@@ -331,6 +387,7 @@ export function useCloseOrder() {
       onSuccess: (order: Order) => {
         qc.setQueryData(keys.order(order.id), order);
         qc.invalidateQueries({ queryKey: keys.openOrders });
+        qc.invalidateQueries({ queryKey: keys.floor });
       },
     },
   );

@@ -19,6 +19,8 @@ const ticket: KitchenTicket = {
   channel: "counter",
   tableName: null,
   referenceLabel: "Camila",
+  neighborhoodName: null,
+  payment: null,
   externalRef: null,
   customerName: null,
   notes: null,
@@ -92,6 +94,24 @@ describe("comanda", () => {
 
   it("ninguna línea se pasa del papel", () => {
     for (const c of columnasDelTicket(bytes)) expect(c).toBeLessThanOrEqual(ANCHO);
+  });
+
+  it("en mesa: el nombre de la mesa, EN MESA arriba y PARA LLEVAR abajo", () => {
+    const [llevar] = ticket.sections;
+    const mesa = { ...llevar, label: "EN MESA" as const, items: [{ ...llevar.items[1], itemId: "i3", productName: "Tinto" }] };
+    const b = comanda({ ...ticket, channel: "table", tableName: "Mesa 4", sections: [mesa, llevar] }, null);
+    const l = lineasDelTicket(b);
+    expect(l.some((x) => x.trim() === "MESA 4")).toBe(true);
+    expect(l.join("\n")).not.toContain("MESA MESA");
+    const enMesa = l.findIndex((x) => x.includes("** EN MESA **"));
+    const paraLlevar = l.findIndex((x) => x.includes("** PARA LLEVAR **"));
+    const tinto = l.findIndex((x) => x.includes("1x Tinto"));
+    const clasico = l.findIndex((x) => x.includes("2x Cronchy Clásico"));
+    expect(enMesa).toBeGreaterThan(-1);
+    expect(enMesa).toBeLessThan(tinto);
+    expect(tinto).toBeLessThan(paraLlevar);
+    expect(paraLlevar).toBeLessThan(clasico);
+    expect(negritasDelTicket(b)).toContain("** PARA LLEVAR **");
   });
 
   it("la anulación se anuncia y no lleva línea de pago", () => {

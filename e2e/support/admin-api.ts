@@ -1,0 +1,93 @@
+/**
+ * Lo que los recorridos preparan por la API como admin: códigos de vinculación nuevos,
+ * revocar una tablet. Usa las mismas variables que `pnpm dev:setup`.
+ */
+import createClient from "openapi-fetch";
+import type { paths } from "../../src/lib/api/schema";
+
+try {
+  process.loadEnvFile(".env.local");
+} catch {
+  // sin .env.local: se usan las variables del entorno
+}
+
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000";
+export const CASHIER = { name: "Cajero Prueba", pin: "4826" };
+
+let token = "";
+const api = createClient<paths>({
+  baseUrl: API_URL,
+  fetch: (req) => {
+    if (token) req.headers.set("Authorization", `Bearer ${token}`);
+    return fetch(req);
+  },
+});
+
+function ok<T>(res: { data?: T; error?: unknown; response: Response }, what: string): T {
+  if (!res.response.ok) throw new Error(`${what}: ${res.response.status} ${JSON.stringify(res.error)}`);
+  return res.data as T;
+}
+
+export async function adminLogin(): Promise<void> {
+  const email = process.env.DEV_ADMIN_EMAIL;
+  const password = process.env.DEV_ADMIN_PASSWORD;
+  if (!email || !password) throw new Error("Faltan DEV_ADMIN_EMAIL / DEV_ADMIN_PASSWORD en .env.local");
+  token = ok(await api.POST("/api/v1/auth/login", { body: { email, password } }), "login admin").accessToken;
+}
+
+export async function firstStore() {
+  const stores = ok(await api.GET("/api/v1/stores"), "sedes").data;
+  const slug = process.env.DEV_STORE_SLUG;
+  const store = slug ? stores.find((s) => s.slug === slug) : stores.find((s) => s.isActive);
+  if (!store) throw new Error("Sin sede activa");
+  return store;
+}
+
+async function devices(storeId: string) {
+  return ok(await api.GET("/api/v1/stores/{storeId}/devices", { params: { path: { storeId } } }), "tablets").data;
+}
+
+/**
+ * Código nuevo para una tablet PROPIA de los recorridos (la crea si falta).
+ * Nunca usa T1, T2 ni «Cocina»: pedir un código nuevo desvincula a la tablet que lo tenía,
+ * y esas son las que se usan para probar a mano.
+ */
+export async function e2eDevice(kind: "pos" | "kds"): Promise<string> {
+  const store = await firstStore();
+  const name = kind === "pos" ? "E2E caja" : "E2E cocina";
+  const existing = (await devices(store.id)).find((d) => d.name === name && d.kind === kind && d.status !== "revoked");
+  if (existing) {
+    return ok(
+      await api.POST("/api/v1/devices/{id}/pairing-code", { params: { path: { id: existing.id } } }),
+      "código",
+    ).pairingCode;
+  }
+  const body = kind === "pos" ? { kind: "pos" as const, name, numberPrefix: "E1" } : { kind: "kds" as const, name };
+  return ok(
+    await api.POST("/api/v1/stores/{storeId}/devices", { params: { path: { storeId: store.id } }, body }),
+    "crear tablet",
+  ).pairingCode;
+}
+
+/**
+ * Una tablet POS desechable (revocar es definitivo y su prefijo queda tomado):
+ * usa el primer prefijo libre de Z1…Z99.
+ */
+export async function throwawayPos(): Promise<{ id: string; pairingCode: string }> {
+  const store = await firstStore();
+  const taken = new Set((await devices(store.id)).map((d) => d.numberPrefix));
+  const prefix = Array.from({ length: 99 }, (_, i) => `Z${i + 1}`).find((p) => !taken.has(p));
+  if (!prefix) throw new Error("Sin prefijos libres Z1…Z99");
+  const d = ok(
+    await api.POST("/api/v1/stores/{storeId}/devices", {
+      params: { path: { storeId: store.id } },
+      body: { kind: "pos", name: `E2E ${prefix}`, numberPrefix: prefix },
+    }),
+    "crear tablet",
+  );
+  return { id: d.id, pairingCode: d.pairingCode };
+}
+
+export async function revoke(deviceId: string): Promise<void> {
+  ok(await api.POST("/api/v1/devices/{id}/revoke", { params: { path: { id: deviceId } } }), "revocar");
+}

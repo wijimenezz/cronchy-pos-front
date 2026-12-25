@@ -6,8 +6,10 @@ import { Providers } from "./providers";
 import "./globals.css";
 
 const geist = Geist({ variable: "--font-geist", subsets: ["latin"] });
-const nunito = Nunito({ variable: "--font-nunito", subsets: ["latin"] });
-const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
+// Solo se precarga la fuente de la marca (Geist). Las otras se bajan cuando algo las usa; si la
+// marca cambia a Nunito, mover `preload: true` a Nunito (next/font exige valores literales).
+const nunito = Nunito({ variable: "--font-nunito", subsets: ["latin"], preload: false });
+const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"], preload: false });
 
 const fontVar = BRAND.font === "nunito" ? "var(--font-nunito)" : "var(--font-geist)";
 
@@ -22,6 +24,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   userScalable: false,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -38,7 +41,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           }}
         />
       </head>
-      <body className="min-h-full flex flex-col">
+      {/* Extensiones del navegador (ColorZilla y otras) agregan atributos al body antes de que
+          React hidrate; no es un error de la app. */}
+      <body className="min-h-full flex flex-col" suppressHydrationWarning>
         <Providers>{children}</Providers>
       </body>
     </html>

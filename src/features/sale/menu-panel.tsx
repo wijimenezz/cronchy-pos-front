@@ -39,12 +39,12 @@ function ProductTile({
         {hasOptions && !disabledReason && <SlidersHorizontal className="size-3.5 text-muted-foreground" aria-label="Con opciones" />}
       </span>
       {disabledReason && (
-        <span className="absolute top-2 right-2 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+        <span className="absolute top-2 right-2 rounded-full max-md:static max-md:self-start bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
           {disabledReason}
         </span>
       )}
       {!product.soldAlone && !disabledReason && (
-        <span className="absolute top-2 right-2 rounded-full bg-info-soft px-2 py-0.5 text-[11px] font-medium text-info">
+        <span className="absolute top-2 right-2 rounded-full max-md:static max-md:self-start bg-info-soft px-2 py-0.5 text-[11px] font-medium text-info">
           Acompañante
         </span>
       )}
@@ -79,10 +79,14 @@ export function MenuPanel({
     !p.isAvailable ? t.sale.soldOut : !p.soldAlone && !hasOtherItems ? t.sale.onlyWithOther : null;
 
   return (
-    <>
-      <nav aria-label="Categorías" className="flex min-h-0 flex-col gap-1 overflow-y-auto border-r border-border bg-muted/40 p-2">
+    <div className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[180px_1fr]">
+      {/* Categorías: chips con desplazamiento horizontal hasta tablet vertical; rail desde lg. */}
+      <nav
+        aria-label="Categorías"
+        className="no-scrollbar flex shrink-0 gap-2 overflow-x-auto border-b border-border bg-muted/40 px-3 py-2 lg:min-h-0 lg:flex-col lg:gap-1 lg:overflow-x-visible lg:overflow-y-auto lg:border-r lg:border-b-0 lg:p-2"
+      >
         {loading
-          ? Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-14 rounded-lg" />)
+          ? Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-11 w-28 shrink-0 rounded-full lg:h-14 lg:w-auto lg:rounded-lg" />)
           : categories.map((c) => {
               const selected = !query && c.id === active?.id;
               return (
@@ -92,14 +96,18 @@ export function MenuPanel({
                     setActiveId(c.id);
                     setQuery("");
                   }}
+                  aria-pressed={selected}
                   className={cn(
-                    "relative min-h-14 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors",
-                    selected ? "bg-card text-foreground shadow-xs" : "text-muted-foreground active:bg-card/60",
+                    "relative h-11 shrink-0 rounded-full border px-4 text-sm font-medium whitespace-nowrap transition-colors",
+                    "lg:h-auto lg:min-h-14 lg:rounded-lg lg:border-0 lg:px-3 lg:py-2 lg:text-left lg:whitespace-normal",
+                    selected
+                      ? "border-foreground bg-foreground text-background lg:bg-card lg:text-foreground lg:shadow-xs"
+                      : "border-border bg-card text-muted-foreground active:bg-muted lg:bg-transparent lg:active:bg-card/60",
                   )}
                 >
-                  {selected && <span className="absolute inset-y-3 left-0 w-[3px] rounded-full bg-primary" />}
+                  {selected && <span className="absolute inset-y-3 left-0 hidden w-[3px] rounded-full bg-primary lg:block" />}
                   {c.name}
-                  <span className="block text-xs font-normal text-muted-foreground tabular-nums">
+                  <span className="hidden text-xs font-normal text-muted-foreground tabular-nums lg:block">
                     {c.products.filter((p) => p.isVisible).length} productos
                   </span>
                 </button>
@@ -107,8 +115,8 @@ export function MenuPanel({
             })}
       </nav>
 
-      <section className="flex min-h-0 flex-col">
-        <div className="flex items-center gap-3 border-b border-border px-4 py-3">
+      <section className="flex min-h-0 flex-1 flex-col">
+        <div className="flex items-center gap-3 border-b border-border px-3 py-2 md:px-4 md:py-3">
           <label className="relative flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
             <input
@@ -116,15 +124,20 @@ export function MenuPanel({
               aria-label={t.sale.search}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={`${t.sale.search}  ( / )`}
+              placeholder={t.sale.search}
               className="h-11 w-full rounded-lg border border-input bg-card pr-10 pl-9 outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30"
               onKeyDown={(e) => {
                 if (e.key === "Enter" && products[0] && !reason(products[0])) onPick(products[0]);
                 if (e.key === "Escape") setQuery("");
               }}
             />
+            {!query && (
+              <kbd className="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 rounded border border-border px-1.5 text-xs text-muted-foreground lg:inline">
+                /
+              </kbd>
+            )}
             {query && (
-              <button aria-label="Limpiar" onClick={() => setQuery("")} className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-1 text-muted-foreground">
+              <button aria-label="Limpiar" onClick={() => setQuery("")} className="absolute top-1/2 right-1 -translate-y-1/2 rounded p-2 text-muted-foreground">
                 <X className="size-4" />
               </button>
             )}
@@ -133,7 +146,7 @@ export function MenuPanel({
             {query ? `${products.length} ${products.length === 1 ? "resultado" : "resultados"}` : active?.subtitle}
           </h2>
         </div>
-        <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 overflow-y-auto p-4">
+        <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-2 gap-2 overflow-y-auto p-3 sm:grid-cols-[repeat(auto-fill,minmax(150px,1fr))] md:gap-3 md:p-4">
           {loading
             ? Array.from({ length: 9 }, (_, i) => <Skeleton key={i} className="h-28 rounded-xl" />)
             : products.map((p) => <ProductTile key={p.id} product={p} disabledReason={reason(p)} onPick={onPick} />)}
@@ -142,6 +155,6 @@ export function MenuPanel({
           )}
         </div>
       </section>
-    </>
+    </div>
   );
 }

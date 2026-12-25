@@ -97,7 +97,7 @@ export function PaymentDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !pay.isPending && onClose()}>
-      <DialogContent className="sm:max-w-3xl">
+      <DialogContent className="sm:max-w-[min(48rem,calc(100%-2rem))]">
         {!result ? (
           <>
             <DialogHeader>
@@ -109,7 +109,7 @@ export function PaymentDialog({
               </DialogDescription>
             </DialogHeader>
 
-            <div className="grid grid-cols-[1fr_280px] gap-6">
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-[1fr_260px] lg:grid-cols-[1fr_280px]">
               <div className="space-y-5">
                 <div className="space-y-2">
                   <p className="text-sm font-medium">{t.pay.method}</p>

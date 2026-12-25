@@ -19,8 +19,13 @@ export function AuthShell({ aside, children }: { aside?: ReactNode; children: Re
   }, []);
 
   return (
-    <div className="grid min-h-dvh grid-cols-[minmax(320px,2fr)_3fr] bg-background">
-      <aside className="flex flex-col justify-between border-r border-border bg-muted/60 p-10">
+    <div className="flex min-h-dvh flex-col bg-background md:grid md:grid-cols-[minmax(280px,2fr)_3fr]">
+      {/* Teléfono: cabecera compacta en vez del panel lateral. */}
+      <header className="flex items-center justify-between border-b border-border bg-muted/60 px-5 py-3 md:hidden">
+        <p className="text-lg font-semibold tracking-tight">{BRAND.businessName}</p>
+        <p className="text-lg font-light tabular-nums text-foreground/80">{now ? horaCorta(now) : " "}</p>
+      </header>
+      <aside className="hidden flex-col justify-between border-r border-border bg-muted/60 p-8 md:flex lg:p-10">
         <div>
           <p className="text-sm font-medium uppercase tracking-[0.18em] text-muted-foreground">Punto de venta</p>
           <h1 className="mt-2 text-4xl font-semibold tracking-tight text-foreground">{BRAND.businessName}</h1>
@@ -30,7 +35,7 @@ export function AuthShell({ aside, children }: { aside?: ReactNode; children: Re
           <p className="text-5xl font-light tabular-nums text-foreground/80">{now ? horaCorta(now) : " "}</p>
         </div>
       </aside>
-      <main className="flex items-center justify-center p-10">{children}</main>
+      <main className="flex flex-1 items-center justify-center p-5 pb-safe md:p-10">{children}</main>
     </div>
   );
 }

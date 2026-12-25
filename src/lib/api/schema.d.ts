@@ -492,7 +492,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Comanda en JSON para reimprimir (cajero de su sede)
+         * Comanda en JSON para reimprimir (cajero o tablet de cocina de su sede)
          * @description No muta nada ni tiene candado (BR-ORDER-003).
          */
         get: operations["orders.printKitchenTicket"];
@@ -619,7 +619,7 @@ export interface paths {
         put?: never;
         /**
          * Acepta un pedido remoto (cajero, turno abierto)
-         * @description **`Idempotency-Key` obligatoria.** `pending_acceptance → open`. Toda transferencia debe estar verificada. De «ya», la comanda sale a cocina (`ticket` a imprimir). Programado: la comanda queda en espera con `fireAt` = hora − `scheduledPrepMinutes` de la sede y se dispara con `fire-now`; `ticket` solo si la sede imprime al aceptar. Trae `customerNotice`.
+         * @description **`Idempotency-Key` obligatoria.** `pending_acceptance → open`. Toda transferencia debe estar verificada. De «ya», la comanda sale a cocina (`ticket` a imprimir). Programado: la comanda queda en espera con `fireAt` = hora − `scheduledPrepMinutes` de la sede y se dispara con `fire-now`; `ticket` solo si la sede imprime al aceptar. El aviso «aceptado» queda en `notices` (POST /orders/{id}/notifications, 3.7e-1).
          */
         post: operations["orders.accept"];
         delete?: never;
@@ -668,17 +668,120 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orders/{id}/customer-notices/ready": {
+    "/api/v1/stores/{storeId}/order-item-requests": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Aviso wa.me «listo para recoger» (solo pickup abierto) */
-        get: operations["orders.readyNotice"];
+        /**
+         * Solicitudes QR de la sede (por defecto, las por responder)
+         * @description Hasta que exista el tiempo real (3.8), el POS la consulta cada cierto tiempo.
+         */
+        get: operations["orderItemRequests.list"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/order-item-requests/{id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acepta una solicitud QR: sus líneas salen a cocina (cajero, turno abierto)
+         * @description **`Idempotency-Key` obligatoria.** `pending → accepted`: sus líneas pasan de `requested` a `pending` y salen en una comanda nueva **solo con ellas** (`ticket` a imprimir). Se acepta aunque su comprobante esté por verificar. Responde el detalle de la cuenta + `ticket`.
+         */
+        post: operations["orderItemRequests.accept"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/order-item-requests/{id}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Corrige una solicitud QR antes de aceptarla: le agrega líneas (cajero)
+         * @description **`Idempotency-Key` obligatoria.** Turno abierto. Las líneas entran `requested`, como las del cliente; una incompleta impide aceptar la solicitud (`409 ORDER_ITEM_INCOMPLETE`). Editar, quitar o agregar acompañantes a sus líneas va por `PATCH`/`DELETE /order-items/{id}` y `POST /order-items/{id}/upsells`. Todo se audita en la solicitud (`order_item_request.corrected`, con su total antes y después).
+         */
+        post: operations["orderItemRequests.addItems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/order-item-requests/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rechaza una solicitud QR entera
+         * @description `pending → rejected` con su motivo; sus líneas pasan a `rejected`. Su comprobante, si lo trajo, no se toca: el cajero lo verifica (sirve para el saldo) o lo invalida. Auditado.
+         */
+        post: operations["orderItemRequests.reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orders/{id}/promised-time": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mueve la hora prometida (cajero)
+         * @description Solo domicilio o recoger aceptados y en curso (sin entregar). Auditado; evento `order.promised_time_changed`; habilita el aviso `time_changed`. En un programado con la comanda en espera recalcula su `fireAt` (nueva hora − `scheduledPrepMinutes`); si ya salió, `kitchenTicketAlreadyFired: true` para avisar a cocina (BR-DELIVERY-015, BR-KDS-002).
+         */
+        post: operations["orders.movePromisedTime"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orders/{id}/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * «Avisar» al cliente por wa.me (cajero)
+         * @description Arma el aviso del hito (plantillas de cronchy-pedidos) y registra el primer envío. Si ya se envió, devuelve el mismo aviso con `alreadySentAt` sin registrar otro (reenviar). `time_changed` es nuevo si la hora prometida cambió desde el último aviso. La disponibilidad es la de `notices` del detalle. No cambia el estado del pedido (BR-DELIVERY-005, BR-PRIVACY-002).
+         */
+        post: operations["orders.sendNotification"];
         delete?: never;
         options?: never;
         head?: never;
@@ -695,8 +798,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Dispara la comanda en espera de un programado (cajero)
-         * @description La cocina la ve desde ahora (`fired_at`, evento `kitchen_ticket.fired`). Responde la comanda a imprimir. En el MVP el disparo es manual (BR-KDS-002).
+         * Dispara la comanda en espera de un programado (cajero o tablet de cocina)
+         * @description La cocina la ve desde ahora (`fired_at`, evento `kitchen_ticket.fired`). Responde la comanda a imprimir. Para adelantar: a su hora la dispara sola el job del 3.8c-2 (BR-KDS-002).
          */
         post: operations["kitchenTickets.fireNow"];
         delete?: never;
@@ -715,8 +818,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Marca la comanda lista (cajero)
-         * @description `sent|preparing → ready` desde el POS (BR-KDS-001; el KDS del 3.8 la reusa). En un pedido para recoger, cuando todas sus comandas quedan listas, `customerNotice` trae el aviso wa.me «está listo» (null sin teléfono o sin avisos aceptados). Evento `kitchen_ticket.status_changed`.
+         * Marca la comanda lista (cajero o tablet de cocina)
+         * @description `sent|preparing → ready` desde el POS (BR-KDS-001; el KDS del 3.8 la reusa). En un pedido para recoger, cuando todas sus comandas quedan listas, el aviso «está listo» queda en `notices` del pedido (3.7e-1). Evento `kitchen_ticket.status_changed`.
          */
         post: operations["kitchenTickets.ready"];
         delete?: never;
@@ -735,10 +838,90 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Devuelve a preparación una comanda marcada lista por error (cajero)
+         * Devuelve a preparación una comanda marcada lista por error (cajero o cocina)
          * @description `ready → preparing`, solo antes de entregar. Un aviso wa.me ya enviado no se retira.
          */
         post: operations["kitchenTickets.recall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stores/{storeId}/kitchen-tickets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Comandas de la pantalla de cocina (cajero o tablet de cocina)
+         * @description De la más vieja a la más nueva. Cada comanda como la impresa (sin precios ni totales; `payment` solo en web domicilio y recoger), más `fireAt`, `firedAt`, `startedAt`, `readyAt`, `scheduledFor` y `promisedAt`: los colores por demora los calcula la pantalla (BR-KDS-001/002).
+         */
+        get: operations["kitchenTickets.screen"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/kitchen-tickets/{id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * «Empezar»: sent → preparing (cajero o tablet de cocina)
+         * @description Un programado en espera primero se dispara (`409 KITCHEN_TICKET_NOT_FIRED`). Evento `kitchen_ticket.status_changed`.
+         */
+        post: operations["kitchenTickets.start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/kitchen-tickets/{id}/deliver": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * «Entregado»: ready → delivered (cajero o tablet de cocina)
+         * @description Servido en mesa, entregado al domiciliario o recogido. En **recoger**, si era la última comanda y el saldo es 0, cierra la cuenta (`orderClosed: true`); si falta plata, la cuenta sigue abierta para que el POS cobre. Evento `kitchen_ticket.status_changed`.
+         */
+        post: operations["kitchenTickets.deliver"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/kitchen-tickets/{id}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * «Visto» de una anulación: sent → delivered (cajero o tablet de cocina)
+         * @description Solo comandas `void`: queda constancia de que cocina se enteró (BR-KDS-001). Evento `kitchen_ticket.status_changed`.
+         */
+        post: operations["kitchenTickets.acknowledge"];
         delete?: never;
         options?: never;
         head?: never;
@@ -754,9 +937,29 @@ export interface paths {
         };
         /**
          * Seguimiento del pedido (cliente, con su token)
-         * @description Token `track:` inválido, de otro pedido o pedido inexistente: el mismo 404. Responde `Cache-Control: no-store`; hasta el 3.8b la página consulta cada cierto tiempo.
+         * @description Token `track:` inválido, de otro pedido o pedido inexistente: el mismo 404. Responde `Cache-Control: no-store`. La página lo vuelve a pedir cada vez que su stream (`/public/orders/{id}/events`) avisa un cambio.
          */
         get: operations["publicOrders.track"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/orders/{id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cambios del pedido en tiempo real (SSE, cliente con su token)
+         * @description Stream `text/event-stream` (3.8b-2) con un solo tipo de mensaje: `event: order.updated`, `data: { milestone }`. Llega uno al conectar (el estado actual) y otro con cada cambio del pedido (hito, hora prometida, pago, ítems): la página vuelve a pedir `GET /public/orders/{id}`. Cuando el pedido termina (`delivered`, `rejected`, `cancelled`) llega el último y se cierra; si ya había terminado, llega el estado y se cierra. Sin `Last-Event-ID`: al reconectar llega el estado actual. Latido `: ping` cada 25 s; se cierra solo a las 3 horas (reconectar). Máximo 5 streams por pedido. Token malo: el mismo 404.
+         */
+        get: operations["publicOrders.trackEvents"];
         put?: never;
         post?: never;
         delete?: never;
@@ -779,6 +982,203 @@ export interface paths {
          * @description Solo en pending_acceptance (BR-ORDER-014). La transferencia por verificar se invalida; una verificada queda como devolución pendiente. Repetirla responde lo mismo.
          */
         post: operations["publicOrders.cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deliveries/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Corrige el barrio de un domicilio antes de aceptarlo (cajero; auditado)
+         * @description Solo con el pedido en pending_acceptance. Recalcula la tarifa con las zonas de la misma sede y el total de la cuenta. Un comprobante ya subido no se toca: se verifica por lo que llegó y lo que falte lo cobra el domiciliario al despachar.
+         */
+        patch: operations["deliveries.correct"];
+        trace?: never;
+    };
+    "/api/v1/deliveries/{id}/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pide el domiciliario a la empresa: arma el wa.me (cajero)
+         * @description `pending → requested` (o reenviar en `requested`, con el contacto de ahora). El mensaje lleva la instrucción de cobro según el saldo (NO COBRAR · cobrar el saldo · total con «paga con»), el link de Maps y el link del domiciliario. No mueve plata. Idempotency-Key opcional.
+         */
+        post: operations["deliveries.request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deliveries/{id}/dispatch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Despacha: el domiciliario recoge y se mueve la plata (cajero, turno abierto)
+         * @description **Idempotency-Key obligatoria.** `requested → picked_up` en una transacción: si hay saldo, pago en efectivo del domiciliario (payer courier) por el saldo; siempre, salida de caja `delivery_fee_payout` por la tarifa. Neto en caja: saldo − tarifa. No se deshace.
+         */
+        post: operations["deliveries.dispatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stores/{storeId}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tablero de domicilios: las entregas de las cuentas abiertas (cajero)
+         * @description Por hora prometida. Sin paginación (decenas por jornada). Filtro opcional por estado.
+         */
+        get: operations["deliveries.board"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deliveries/{id}/deliver": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Marca el domicilio entregado (cajero, si el domiciliario no usó su link)
+         * @description `picked_up → delivered`; con saldo 0 la cuenta se cierra en la misma transacción. Si queda saldo, la cuenta sigue abierta y se cierra con POST /orders/{id}/close. Ya entregado: igual.
+         */
+        post: operations["deliveries.deliver"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deliveries/{id}/fail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Entrega fallida: queda para revisión (cajero)
+         * @description `picked_up → failed` con el motivo; la cuenta queda `needsReview`. No mueve plata: después se cancela (con código) y lo que adelantó el domiciliario se devuelve desde devoluciones pendientes; la tarifa no se devuelve.
+         */
+        post: operations["deliveries.fail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/deliveries/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lo que ve el domiciliario en su link (número, nombre y dirección) */
+        get: operations["publicDeliveries.view"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/deliveries/{id}/deliver": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * El domiciliario confirma la entrega (una vez; repetir responde igual)
+         * @description `picked_up → delivered` sin usuario del personal; con saldo 0 cierra la cuenta. Si el local no ha despachado: 409 DELIVERY_NOT_DISPATCHED («El pedido aún no ha salido de la tienda»).
+         */
+        post: operations["publicDeliveries.deliver"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stores/{storeId}/review-queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cuentas por revisar (encargado+)
+         * @description Lo que entró marcado (operaciones offline que no cuadraron, entregas fallidas), de lo más viejo a lo más nuevo. `?resolved=true` muestra lo ya revisado.
+         */
+        get: operations["orders.reviewQueue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orders/{id}/resolve-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Da la cuenta por revisada (encargado+)
+         * @description Con una nota; queda auditado y no cambia montos (para corregir, las acciones normales). Ya revisada responde igual. Una marca nueva después la devuelve a la cola.
+         */
+        post: operations["orders.resolveReview"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1018,6 +1418,217 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/delivery-contacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Contactos de domicilio de la organización (todo el personal)
+         * @description Activos e inactivos, por nombre. `defaultForStoreIds` dice de qué sedes es el predeterminado: el POS lo preselecciona al pedir el domiciliario.
+         */
+        get: operations["deliveryContacts.list"];
+        put?: never;
+        /** Crea un contacto de domicilio (admin) */
+        post: operations["deliveryContacts.create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/delivery-contacts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Cambia nombre, WhatsApp o activo de un contacto (admin) */
+        patch: operations["deliveryContacts.update"];
+        trace?: never;
+    };
+    "/api/v1/stores/{storeId}/default-delivery-contact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Fija o quita el contacto de domicilio predeterminado de la sede (admin) */
+        put: operations["deliveryContacts.setDefault"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/neighborhoods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Busca barrios con domicilio (autocompletar del checkout)
+         * @description Hasta 10 barrios **cubiertos** (zona activa de una sede activa), primero los que empiezan por q. Sin resultados, la web ofrece «Mi barrio no aparece» (cotizar a mano).
+         */
+        get: operations["publicDelivery.searchNeighborhoods"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/delivery-quotes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cuánto cuesta el domicilio a un barrio y qué sede lo lleva
+         * @description Solo informa: al crear el pedido el servidor recalcula la tarifa. Sin cobertura responde covered: false y options vacío (la web ofrece cotizar a mano).
+         */
+        post: operations["publicDelivery.quote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/stores/{storeSlug}/manual-delivery-quotes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Arma el wa.me para cotizar el domicilio a mano con la sede
+         * @description No crea nada: devuelve el texto y el link wa.me al WhatsApp de la sede con el carrito, el barrio y la dirección. Productos ajenos o archivados se omiten.
+         */
+        post: operations["publicDelivery.manualQuote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stores/{storeId}/delivery-zones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Zonas de domicilio de la sede con su tarifa y sus barrios (admin)
+         * @description Activas e inactivas, por nombre.
+         */
+        get: operations["deliveryZones.list"];
+        put?: never;
+        /** Crea una zona de domicilio en la sede (admin) */
+        post: operations["deliveryZones.create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/delivery-zones/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Cambia nombre, tarifa, color o activo de una zona (admin; auditado) */
+        patch: operations["deliveryZones.update"];
+        trace?: never;
+    };
+    "/api/v1/delivery-zones/{id}/neighborhoods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Reemplaza los barrios de una zona (admin; auditado)
+         * @description Un barrio está en una sola zona por sede: si ya está en otra (activa o no), responde 409 con `conflicts` y no mueve nada; el panel lo quita primero de la otra zona. Se permite sobre una zona inactiva (para vaciarla).
+         */
+        put: operations["deliveryZones.setNeighborhoods"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/neighborhoods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Barrios de la organización con su zona en cada sede (admin)
+         * @description Sin paginación: son cientos por ciudad. Orden: ciudad y nombre.
+         */
+        get: operations["neighborhoods.list"];
+        put?: never;
+        /** Crea un barrio (admin) */
+        post: operations["neighborhoods.create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/neighborhoods/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Corrige un barrio: nombre, ciudad, alias, punto o activo (admin) */
+        patch: operations["neighborhoods.update"];
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -1030,6 +1641,193 @@ export interface paths {
          * @description Público. Pensado para monitoreo y para el healthcheck del hosting.
          */
         get: operations["health.check"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stores/{storeId}/tables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Mesas de la sede, en su orden */
+        get: operations["tables.list"];
+        put?: never;
+        /** Crea una mesa (encargado+, o cajero con código) */
+        post: operations["tables.create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tables/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Renombra, cambia de área, desactiva o reactiva una mesa (encargado+) */
+        patch: operations["tables.update"];
+        trace?: never;
+    };
+    "/api/v1/stores/{storeId}/tables/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Orden de las mesas activas (encargado+) */
+        put: operations["tables.reorder"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stores/{storeId}/floor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * El salón: mesas activas por área con su estado (cajero)
+         * @description Sin tiempo real todavía (3.8): el POS lo consulta cada cierto tiempo y tras sus propias acciones.
+         */
+        get: operations["tables.floor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tables/{id}/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tags de la mesa (encargado+, o cajero con código en el header) */
+        get: operations["tables.listTags"];
+        put?: never;
+        /**
+         * Crea un tag QR o NFC para la mesa (encargado+)
+         * @description La imagen del QR la dibuja el cliente con la url.
+         */
+        post: operations["tables.createTag"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/table-tags/{id}/deactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Desactiva un tag al instante (QR dañado o filtrado; encargado+) */
+        post: operations["tables.deactivateTag"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/table-tags/{code}/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pide desde la mesa: el tag solicita, el POS acepta
+         * @description **`Idempotency-Key` obligatoria.** 30 por hora por dispositivo. Mesa sin cuenta: un pedido `table` en `pending_acceptance` con su `trackingToken` (seguimiento del 3.3g); el POS lo acepta. Con un pedido de la mesa por aceptar → `409 TABLE_HAS_PENDING_ORDER`. Con cuenta abierta: una **solicitud de ítems** (`kind: item_request`) por aceptar en el POS; su total es la suma de sus líneas, sin cupón (`409 TABLE_REQUEST_COUPON_NOT_ALLOWED`); como máximo 2 sin resolver por mesa (`429 TABLE_TOO_MANY_PENDING`). El comprobante es opcional y va por el total; sin él se paga después. La sede debe estar recibiendo pedidos ahora (sin franjas).
+         */
+        post: operations["publicTables.order"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/table-tags/{code}/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * La cuenta abierta de la mesa, sin datos personales (BR-TABLE-002)
+         * @description Ítems (las líneas de solicitudes por confirmar salen `requested` y no suman), total, pagado, saldo y `pendingVerification`. Con un pedido QR por aceptar también responde 404: ese pedido se sigue con su `trackingToken`.
+         */
+        get: operations["publicTables.account"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/table-tags/{code}/account/payment-proofs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Comprobante de transferencia por todo el saldo de la mesa o una parte
+         * @description **`Idempotency-Key` obligatoria.** 5 por hora por mesa. El comprobante se sube antes con `POST /public/uploads/payment-proofs`. Queda un pago `pending_verification` sobre la cuenta, que el cajero verifica. Responde la cuenta actualizada.
+         */
+        post: operations["publicTables.submitProof"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/table-tags/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lo primero al escanear el QR o NFC de una mesa */
+        get: operations["publicTables.scan"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2352,6 +3150,24 @@ export interface paths {
         patch: operations["coupons.update"];
         trace?: never;
     };
+    "/api/v1/organization": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Configuración de la organización (admin) */
+        get: operations["organization.get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Cambiar el Telegram de stock o el WhatsApp de compras (admin) */
+        patch: operations["organization.update"];
+        trace?: never;
+    };
     "/api/v1/stores": {
         parameters: {
             query?: never;
@@ -2784,6 +3600,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/reports/inventory/stock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Saldo valorizado, actual o a una fecha (admin; encargado de la sede)
+         * @description Por ubicación y artículo, sin los que están en 0. La planta, en su sede anfitriona.
+         */
+        get: operations["reports.inventoryStock"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/inventory/movements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Kárdex del período en CSV (admin; encargado de la sede)
+         * @description Del más viejo al más nuevo. Más de 100.000 filas → `REPORT_RANGE_TOO_LARGE`. En pantalla: `GET /inventory-locations/{locationId}/movements`.
+         */
+        get: operations["reports.inventoryMovements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/inventory/count-differences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Diferencias de conteo en pesos y jornadas sin contar (admin; encargado de la sede)
+         * @description Conteos regulares aprobados, en la jornada en que se contó. `format=csv` descarga lo agrupado.
+         */
+        get: operations["reports.inventoryCountDifferences"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/inventory/losses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Mermas en pesos, por causa (admin; encargado de la sede)
+         * @description Merma registrada, faltante de traslado y lo preparado que se canceló o anuló. La cantidad solo sale con `groupBy=item`: nunca se suman unidades distintas.
+         */
+        get: operations["reports.inventoryLosses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/inventory/product-costs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Costo y margen teórico por producto y canal (admin)
+         * @description Hoy: la receta base (con los componentes del combo y cada tamaño) al costo promedio de la tienda, contra el precio de cada canal. Mostrador en el local; domicilio, recoger y Rappi para llevar. Las opciones a elegir no van incluidas (`hasChoices`).
+         */
+        get: operations["reports.inventoryProductCosts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/inventory/margins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Margen real del período (admin)
+         * @description Lo cobrado en cuentas cerradas (neto de descuento e impuesto) menos el costo con que salió cada ítem. El margen y el % solo cuentan lo que tiene costo confiable; lo demás va en `unreliableLines` y `unreliableRevenue`. No descuenta la comisión de Rappi.
+         */
+        get: operations["reports.inventoryMargins"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/preparations": {
         parameters: {
             query?: never;
@@ -2874,6 +3810,671 @@ export interface paths {
          * @description No se edita: se anula con motivo y se registra de nuevo. Sale en el control.
          */
         post: operations["wasteRecords.void"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory-locations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ubicaciones de inventario que puedes ver (admin: todas) */
+        get: operations["inventory.listLocations"];
+        put?: never;
+        /**
+         * Crear la planta o la ubicación de una tienda (admin)
+         * @description Una ubicación por tienda y una sola planta; nombres únicos. Nace sin arrancar.
+         */
+        post: operations["inventory.createLocation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory-locations/{locationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Renombrar o desactivar una ubicación (admin) */
+        patch: operations["inventory.updateLocation"];
+        trace?: never;
+    };
+    "/api/v1/inventory-locations/{locationId}/balances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Saldo por artículo (cajero de la tienda sin costos; encargado+ con costos)
+         * @description En la planta, solo el encargado de la sede anfitriona y el admin (BR-INV-021).
+         */
+        get: operations["inventory.listBalances"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory-locations/{locationId}/movements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Kárdex: movimientos de la ubicación, del más nuevo al más viejo (encargado+) */
+        get: operations["inventory.listMovements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory-locations/{locationId}/stock-counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Conteos de la ubicación, del más nuevo al más viejo (personal de la ubicación)
+         * @description Sin líneas ni cantidades. `status=submitted` es la cola por aprobar.
+         */
+        get: operations["inventory.listStockCounts"];
+        put?: never;
+        /**
+         * Abrir un conteo (arranque: encargado+; regular: personal de la ubicación)
+         * @description El arranque, una vez por ubicación (BR-INV-020). El regular, a ciegas y parcial, solo en una ubicación arrancada (BR-INV-018). Queda `open` para cargar las líneas.
+         */
+        post: operations["inventory.createStockCount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stock-counts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Un conteo con sus líneas
+         * @description El arranque, solo encargado+. En el regular, lo esperado, la diferencia y su valor solo los ve encargado+ o admin, y nunca mientras está abierto.
+         */
+        get: operations["inventory.getStockCount"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stock-counts/{id}/lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Reemplazar las líneas de un conteo abierto
+         * @description En el arranque cada línea lleva su costo; en el regular, ninguna. Artículos activos, sin repetir. Un artículo no puede estar en dos conteos abiertos de la ubicación.
+         */
+        put: operations["inventory.setStockCountLines"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stock-counts/{id}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enviar: guarda lo esperado y reemplaza las líneas pendientes más viejas */
+        post: operations["inventory.submitStockCount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stock-counts/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Aprobar (encargado+): crea los `opening` o los ajustes */
+        post: operations["inventory.approveStockCount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stock-counts/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rechazar con nota (encargado+): no mueve nada */
+        post: operations["inventory.rejectStockCount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stock-counts/{id}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Descartar un conteo abierto (quien lo abrió o encargado+): no mueve nada */
+        post: operations["inventory.discardStockCount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stock-counts/{id}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Anular un regular aprobado (encargado+): compensa sus ajustes */
+        post: operations["inventory.voidStockCount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory-locations/{locationId}/item-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Fijar el mínimo de un artículo o marcarlo de conteo diario (encargado+) */
+        patch: operations["inventory.setItemSettings"];
+        trace?: never;
+    };
+    "/api/v1/inventory-locations/{locationId}/count-sheet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Planilla para contar a ciegas (personal de la ubicación)
+         * @description Artículos activos con saldo en la ubicación o marcados, sin cantidades.
+         */
+        get: operations["inventory.getCountSheet"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory-locations/{locationId}/daily-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** ¿Se contó lo diario en la jornada? (personal de la ubicación) */
+        get: operations["inventory.getDailyCount"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/products/{id}/recipe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Receta de un producto (encargado+ o admin) */
+        get: operations["inventory.getProductRecipe"];
+        /** Reemplazar la receta de un producto (admin; vacía = «no consume») */
+        put: operations["inventory.setProductRecipe"];
+        post?: never;
+        /** Quitar la receta de un producto: vuelve a «sin configurar» (admin) */
+        delete: operations["inventory.deleteProductRecipe"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/modifier-options/{id}/recipe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Receta de un opción (encargado+ o admin) */
+        get: operations["inventory.getOptionRecipe"];
+        /** Reemplazar la receta de un opción (admin; vacía = «no consume») */
+        put: operations["inventory.setOptionRecipe"];
+        post?: never;
+        /** Quitar la receta de un opción: vuelve a «sin configurar» (admin) */
+        delete: operations["inventory.deleteOptionRecipe"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory/shopping-list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lista de compras con su link de WhatsApp
+         * @description Lo que está por reponer en las ubicaciones activas que puedes ver, lo negativo primero y sin costos. `text` y `waUrl` son null si no falta nada.
+         */
+        get: operations["inventory.getShoppingList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory/recipes/missing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Productos y opciones sin receta configurada (encargado+ o admin)
+         * @description Sin combos (usan la de sus componentes) ni upsells (usan la de su producto).
+         */
+        get: operations["inventory.listMissingRecipes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/preparations/{id}/formula": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Fórmula de una preparación (admin y quien opera una planta; confidencial) */
+        get: operations["inventory.getFormula"];
+        /** Reemplazar la fórmula de una preparación (admin) */
+        put: operations["inventory.setFormula"];
+        post?: never;
+        /** Quitar la fórmula de una preparación (admin) */
+        delete: operations["inventory.deleteFormula"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory-locations/{locationId}/production-records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Producciones de la ubicación (quien opera la planta), sin plata */
+        get: operations["inventory.listProductions"];
+        put?: never;
+        /**
+         * Registrar una producción en la planta (rol planta, acceso a planta, encargado+)
+         * @description **`Idempotency-Key` obligatoria.** Salen los insumos reales al costo promedio y entra lo producido con la suma de su valor (marcado si algún insumo no tenía costo). El teórico de cada insumo lo calcula el servidor desde la fórmula vigente.
+         */
+        post: operations["inventory.registerProduction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory-locations/{locationId}/portioning-records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Porcionados de la ubicación (quien opera la planta), sin plata */
+        get: operations["inventory.listPortionings"];
+        put?: never;
+        /**
+         * Registrar un porcionado de masa en churros (rol planta, acceso a planta, encargado+)
+         * @description **`Idempotency-Key` obligatoria.** Sale la masa (Σ gramos) y entra cada tipo de churro con el valor de sus gramos; el último toma el remanente.
+         */
+        post: operations["inventory.registerPortioning"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/production-records/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ver un registro (producciones) */
+        get: operations["inventory.getProduction"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/production-records/{id}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Anular completo, con motivo (encargado o admin)
+         * @description Compensa todos sus movimientos, aunque lo producido ya se haya usado (el saldo queda negativo, BR-INV-009). Se corrige registrando de nuevo.
+         */
+        post: operations["inventory.voidProduction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/portioning-records/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ver un registro (porcionados) */
+        get: operations["inventory.getPortioning"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/portioning-records/{id}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Anular completo, con motivo (encargado o admin)
+         * @description Compensa todos sus movimientos, aunque lo producido ya se haya usado (el saldo queda negativo, BR-INV-009). Se corrige registrando de nuevo.
+         */
+        post: operations["inventory.voidPortioning"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/transfers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enviar un traslado (quien opera el origen)
+         * @description **`Idempotency-Key` obligatoria.** Sale del origen al costo promedio (puede quedar negativo) y queda en tránsito. Una ubicación sin arrancar no frena el traslado: allí no se mueve stock. Emite `inventory.transfer_sent` para la sede del destino.
+         */
+        post: operations["inventory.sendTransfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory-locations/{locationId}/transfers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Traslados que salen o llegan a la ubicación, sin plata */
+        get: operations["inventory.listTransfers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/transfers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ver un traslado (quien opera el origen o el destino) */
+        get: operations["inventory.getTransfer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/transfers/{id}/receive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirmar lo recibido, todas las líneas (quien opera el destino)
+         * @description Entra al destino todo lo enviado con el valor del origen y sale como merma de traslado lo que faltó, al valor que traía. Sin arrancar, el destino no mueve stock. No se reabre.
+         */
+        post: operations["inventory.receiveTransfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/transfers/{id}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Anular antes de recibir (quien lo envió, el encargado del origen o el admin)
+         * @description Solo desde `sent`: lo enviado vuelve al origen.
+         */
+        post: operations["inventory.voidTransfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stores/{storeId}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Eventos de la sede en tiempo real (SSE)
+         * @description Stream `text/event-stream` (Server-Sent Events). Con la sesión del personal (Bearer, rol en la sede) llegan todos los eventos de la sede y los de la organización (`catalog.changed`); con la credencial de la **tablet de cocina** (`Device`, `kind = kds`), solo `kitchen_ticket.*` y `catalog.*`. Cada mensaje: `id:` = `publish_seq`, `event:` = tipo, `data:` = JSON mínimo (ids y estado): el detalle se pide por REST. Al reconectar, enviar `Last-Event-ID` (o `?lastEventId=`) para recibir lo perdido; si es demasiado o ya se purgó, llega `event: reset` y el cliente recarga todo. Latido (`: ping`) cada 25 s. El stream del personal se cierra al vencer su token (reconectar con uno fresco); el de una tablet, al revocarla. Máximo 50 streams abiertos por sede. Usar un cliente SSE con `fetch` (`EventSource` no permite cabeceras).
+         */
+        get: operations["realtime.storeEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sync/push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sube las operaciones que la tablet hizo sin conexión
+         * @description Credencial de la tablet; cada operación trae userId y sessionId de quien la hizo. Una transacción por operación, idempotente por opId (sin Idempotency-Key). Lo que no cuadra entra marcado (accepted_flagged); solo se rechaza lo que no se puede guardar. Cuerpo de hasta 1 MB. Tipos de hoy: order.created, order.updated, item.added, item.updated, item.removed, items.sent, payment.recorded, order.closed, kitchen_ticket.ready / .delivered / .acknowledged, item.voided y order.cancelled (la autorización del encargado se revalida con la hora de la operación; si no vale, entra con invalid_authorization).
+         */
+        post: operations["sync.push"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sync/bootstrap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Foto completa para vender sin conexión
+         * @description Solo la credencial de la tablet POS (antes del PIN). Sede, menú de mostrador y mesa, mesas, métodos de pago y personal con los hashes NFC de quien autoriza, más el cursor.
+         */
+        get: operations["sync.bootstrap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sync/pull": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Las secciones que cambiaron desde el cursor
+         * @description Cada 60 s y al recibir catalog.changed. Devuelve completas las secciones que cambiaron (también lo del último minuto: puede repetir una, nunca la pierde). Guarda pendingOps y el último pull de la tablet.
+         */
+        get: operations["sync.pull"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2984,7 +4585,9 @@ export interface components {
                 name: string;
                 slug: string;
                 /** @enum {string} */
-                role: "admin" | "manager" | "cashier";
+                role: "admin" | "manager" | "cashier" | "plant";
+                /** @description Opera la planta que aloja la sede. */
+                plantAccess: boolean;
                 isActive: boolean;
             }[];
             authorizationMethods: {
@@ -3178,6 +4781,13 @@ export interface components {
             customerPhone?: string;
             notes?: string;
         };
+        SendOrderRequest: {
+            /**
+             * Format: uuid
+             * @description UUIDv7 de la tablet para la comanda: el mismo en línea y offline, así un envío que se reintenta por sync no se repite.
+             */
+            ticketId?: string;
+        };
         /** @description Sin `selections` conserva el precio guardado, aunque la carta haya cambiado o el producto se haya agotado. */
         UpdateItemRequest: {
             quantity?: number;
@@ -3203,6 +4813,8 @@ export interface components {
             /** @example El cliente cambió de opinión */
             reason: string;
             managerAuthorization?: components["schemas"]["ManagerAuthorization"] & unknown;
+            /** @description «No se preparó» (BR-INV-008): lo anulado (y sus acompañantes anulados en cascada) vuelve al stock al valor con que salió. Solo si su comanda sigue `sent`; si no → 409 `INVENTORY_NOT_PREPARED_NOT_ALLOWED` y no se anula nada. Sin él, queda como merma. */
+            notPrepared?: boolean;
         };
         /** @description Con pagos verificados se cancela y queda como devolución pendiente (refunds-due); con uno por verificar → 409 ORDER_HAS_PENDING_PAYMENTS (verifícalo o invalídalo primero). */
         CancelOrderRequest: {
@@ -3211,6 +4823,8 @@ export interface components {
             managerAuthorization?: components["schemas"]["ManagerAuthorization"] & unknown;
             /** @description Solo y obligatorio en `rappi`: ¿el pedido ya había salido de la tienda? Con `true` el servidor registra un pago Rappi por cobrar de compensación (total × `rappi_cancellation_bps` de la organización, redondeado al peso; ninguno si da 0). */
             leftStore?: boolean;
+            /** @description «No se preparó» (BR-INV-008): ítems enviados cuya comanda sigue `sent`; su receta vuelve al stock al valor con que salió (sus acompañantes enviados los siguen). Exige el código del encargado. Un id que no se puede devolver → 409 `INVENTORY_NOT_PREPARED_NOT_ALLOWED` y la cuenta sigue abierta. No existe en `rappi`. */
+            notPrepared?: string[];
         };
         /** @description Aplica o reemplaza el cupón (uno por cuenta). El mismo código ya aplicado no cambia nada. */
         ApplyCouponRequest: {
@@ -3220,6 +4834,8 @@ export interface components {
              */
             code: string;
             managerAuthorization?: components["schemas"]["ManagerAuthorization"] & unknown;
+            /** @description «No se preparó» (BR-INV-008) para el regalo enviado que se anula: vuelve al stock si su comanda sigue `sent`; si no → 409 `INVENTORY_NOT_PREPARED_NOT_ALLOWED`. */
+            notPrepared?: boolean;
         };
         /** @description Va sobre el total ya descontado por el cupón y nunca sobre la línea regalada. Uno vivo por cuenta. El % se recalcula con cada cambio de ítems; el fijo se topa si la cuenta baja. */
         ApplyManualDiscountRequest: {
@@ -3237,6 +4853,8 @@ export interface components {
         /** @description Cuerpo opcional. */
         RemoveCouponRequest: {
             managerAuthorization?: components["schemas"]["ManagerAuthorization"] & unknown;
+            /** @description «No se preparó» (BR-INV-008) para el regalo enviado que se anula: vuelve al stock si su comanda sigue `sent`; si no → 409 `INVENTORY_NOT_PREPARED_NOT_ALLOWED`. */
+            notPrepared?: boolean;
         };
         /** @description Solo lo que cambia. `null` limpia el campo. */
         UpdateOrderRequest: {
@@ -3285,6 +4903,8 @@ export interface components {
             scheduledFor: string | null;
             /** @description Pedido web en efectivo: «¿con cuánto pagas?». No es un pago. */
             cashTendered: number | null;
+            /** @description Para revisión del encargado (p. ej. entrega fallida, 3.7d-3). */
+            needsReview: boolean;
             /**
              * Format: date-time
              * @description Hora prometida (BR-DELIVERY-015): al aceptar, la franja o ahora + el tiempo estimado máximo de la sede. null antes de aceptar y en cuentas del POS.
@@ -3312,6 +4932,11 @@ export interface components {
              * @description La línea de la que salió este upsell.
              */
             parentItemId: string;
+            /**
+             * Format: uuid
+             * @description La solicitud QR de la que salió la línea (3.6c-2); `requested` = por confirmar.
+             */
+            requestId: string;
             status: string;
             /** Format: uuid */
             productId: string;
@@ -3329,6 +4954,8 @@ export interface components {
             taxRateBps: number;
             taxAmount: number;
             comboSnapshot: {
+                /** Format: uuid */
+                productId: string;
                 name: string;
                 quantity: number;
             }[] | null;
@@ -3514,6 +5141,52 @@ export interface components {
                 paymentStatus: "unpaid" | "partial" | "paid";
             };
         };
+        OrderDelivery: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            status: "pending" | "requested" | "picked_up" | "delivered" | "failed";
+            /** Format: uuid */
+            neighborhoodId: string;
+            neighborhoodName: string;
+            zoneName: string;
+            /** @description Tarifa del domicilio en COP (snapshot). */
+            fee: number;
+            address: string | null;
+            directions: string | null;
+            /** @description Pin opcional del cliente: solo para el link de Maps. */
+            location: {
+                lat: number;
+                lng: number;
+            } | null;
+            /** @description Si recibe otra persona. */
+            recipientName: string | null;
+            recipientPhone: string | null;
+            flags: {
+                /** @description El pin queda lejos del punto del barrio elegido. */
+                pinFarFromNeighborhood: {
+                    meters: number;
+                } | null;
+                /** @description Ese cliente pidió antes desde otro barrio. */
+                neighborhoodDiffersFromHistory: {
+                    previousNeighborhood: string;
+                } | null;
+            };
+        };
+        OrderNotice: {
+            /**
+             * @description Hito del aviso al cliente (BR-DELIVERY-005)
+             * @enum {string}
+             */
+            milestone: "accepted" | "on_the_way" | "ready_for_pickup" | "time_changed" | "rejected" | "cancelled";
+            /** @description Se puede tocar «Avisar» ahora: el hito ocurrió, hay teléfono y avisos aceptados, y el pedido no terminó (o el aviso ya se envió y es un reenvío). */
+            available: boolean;
+            /**
+             * Format: date-time
+             * @description El último envío registrado; null si nunca se avisó.
+             */
+            sentAt: string | null;
+        };
         OrderDetail: components["schemas"]["Order"] & {
             /** @description En su orden; cada upsell tras su línea. */
             items: components["schemas"]["OrderItem"][];
@@ -3571,6 +5244,10 @@ export interface components {
             paid: number;
             /** @description total − paid (derivado, nunca guardado). */
             balance: number;
+            /** @description Solo en domicilio (3.7d-1). */
+            delivery: components["schemas"]["OrderDelivery"] | null;
+            /** @description Avisos wa.me al cliente (3.7e-1), solo en domicilio y recoger (null en lo demás). Se envían con POST /orders/{id}/notifications. */
+            notices: components["schemas"]["OrderNotice"][] | null;
         };
         OrderListItem: components["schemas"]["Order"] & {
             /**
@@ -3605,7 +5282,11 @@ export interface components {
             /** @description Código del pedido de Rappi. */
             externalRef: string | null;
             customerName: string | null;
+            /** @description Barrio del domicilio; null en los demás canales. */
+            neighborhoodName: string | null;
             notes: string | null;
+            /** @description «Efectivo» o «Nequi/Bre-B»: solo en pedidos web de domicilio o recoger (3.8c-1). Sin montos: cocina no maneja plata. */
+            payment: string | null;
             /** Format: date-time */
             sentAt: string;
             /** @description Unidades a preparar. */
@@ -3643,10 +5324,12 @@ export interface components {
             }[];
         };
         OrderCancelled: components["schemas"]["OrderDetail"] & {
-            voidTicket: components["schemas"]["KitchenTicketPrint"] & (Record<string, never> | null);
+            /** @description La comanda de anulación de lo que estaba en cocina; `null` si no había nada. */
+            voidTicket: components["schemas"]["KitchenTicketPrint"] | null;
         };
         OrderCouponChanged: components["schemas"]["OrderDetail"] & {
-            voidTicket: components["schemas"]["KitchenTicketPrint"] & (Record<string, never> | null);
+            /** @description La comanda de anulación del regalo que ya estaba en cocina (al retirar o reemplazar un cupón de producto gratis); `null` si no hubo. */
+            voidTicket: components["schemas"]["KitchenTicketPrint"] | null;
         };
         OrderReceipt: {
             /** Format: uuid */
@@ -3800,10 +5483,10 @@ export interface components {
         RefundsDue: {
             data: {
                 /**
-                 * @description order: cuenta cancelada o rechazada con plata pagada. excess: lo que llegó de más.
+                 * @description order: cuenta cancelada o rechazada con plata pagada. excess: lo que llegó de más en una transferencia. overpaid: cuenta pagada de más por un cobro offline (3.9b-2).
                  * @enum {string}
                  */
-                type: "order" | "excess";
+                type: "order" | "excess" | "overpaid";
                 /** Format: uuid */
                 orderId: string;
                 /** Format: uuid */
@@ -3816,7 +5499,7 @@ export interface components {
             }[];
         };
         WebQuoteRequest: {
-            /** @description Hoy solo `pickup`; `delivery` llega en el 3.7 */
+            /** @description `pickup` o `delivery` (3.7d-1) */
             channel: string;
             items: {
                 /** Format: uuid */
@@ -3870,9 +5553,14 @@ export interface components {
              * @description Una de las franjas de GET /public/stores/{storeSlug}/order-slots; sin él, ya
              */
             scheduledFor?: string;
+            /** @description Obligatorio con `delivery`: el barrio fija la tarifa. */
+            delivery?: {
+                /** Format: uuid */
+                neighborhoodId: string;
+            };
         };
         WebOrderRequest: {
-            /** @description Hoy solo `pickup`; `delivery` llega en el 3.7 */
+            /** @description `pickup` o `delivery` (3.7d-1) */
             channel: string;
             items: {
                 /** Format: uuid */
@@ -3926,6 +5614,23 @@ export interface components {
              * @description Una de las franjas de GET /public/stores/{storeSlug}/order-slots; sin él, ya
              */
             scheduledFor?: string;
+            /** @description Obligatorio con `delivery`, prohibido con `pickup`. */
+            delivery?: {
+                /** Format: uuid */
+                neighborhoodId: string;
+                address: string;
+                directions?: string;
+                /** @description Pin opcional («Compartir mi ubicación»): nunca fija el precio. */
+                location?: {
+                    lat: number;
+                    lng: number;
+                };
+                /** @description «Lo recibe otra persona». Sin él, recibe el cliente. */
+                recipient?: {
+                    name: string;
+                    phone: string;
+                };
+            };
             customer: {
                 name: string;
                 /**
@@ -3955,8 +5660,152 @@ export interface components {
                 proofKey: string;
                 uploadToken: string;
             };
+            /** @description El total que vio el cliente (con el domicilio); si cambió → 409 ORDER_TOTAL_CHANGED */
+            expectedTotal: number;
+        };
+        TableOrderRequest: {
+            items: {
+                /** Format: uuid */
+                productId: string;
+                quantity: number;
+                /** @default [] */
+                selections: {
+                    /** Format: uuid */
+                    groupId: string;
+                    /** @enum {string} */
+                    kind: "included" | "variant" | "extra";
+                    options: {
+                        /** Format: uuid */
+                        optionId: string;
+                        quantity: number;
+                    }[];
+                }[];
+                /**
+                 * @description Cada uno es una línea propia colgada de esta (BR-MOD-006).
+                 * @default []
+                 */
+                upsells: {
+                    /**
+                     * Format: uuid
+                     * @description UUIDv7 generado por el POS (opcional).
+                     */
+                    id?: string;
+                    /** Format: uuid */
+                    groupId: string;
+                    /** Format: uuid */
+                    optionId: string;
+                    quantity: number;
+                    /** @default [] */
+                    selections: {
+                        /** Format: uuid */
+                        groupId: string;
+                        /** @enum {string} */
+                        kind: "included" | "variant" | "extra";
+                        options: {
+                            /** Format: uuid */
+                            optionId: string;
+                            quantity: number;
+                        }[];
+                    }[];
+                }[];
+                notes?: string;
+                /** @description Para llevar (BR-ORDER-015). Los acompañantes lo heredan. */
+                isTakeaway?: boolean;
+            }[];
+            couponCode?: string;
+            customer: {
+                name: string;
+                /** @description Opcional; celular o fijo colombiano, se guarda en E.164 */
+                phone?: string;
+            };
+            notes?: string;
+            /**
+             * @description Acepta la política de datos; la versión y la hora las sella el servidor
+             * @enum {boolean}
+             */
+            policyAccepted: true;
+            /** @description Opcional: el comprobante por el total de lo que se pide. Sin él se paga después (efectivo con el personal o comprobante desde la cuenta de la mesa). */
+            payment?: {
+                /** @enum {string} */
+                method: "transfer";
+                /** Format: uuid */
+                methodId: string;
+                proofKey: string;
+                uploadToken: string;
+            };
             /** @description El total que vio el cliente; si cambió → 409 ORDER_TOTAL_CHANGED */
             expectedTotal: number;
+        };
+        TableOrderCreated: {
+            /**
+             * @description La mesa no tenía cuenta: un pedido nuevo
+             * @enum {string}
+             */
+            kind: "order";
+            /** Format: uuid */
+            id: string;
+            displayNumber: string;
+            /** @enum {string} */
+            status: "pending_acceptance";
+            total: number;
+            /** @description Para el seguimiento: ?token= */
+            trackingToken: string;
+        } | {
+            /**
+             * @description La mesa tenía cuenta abierta: una solicitud de ítems por aceptar (3.6c-2)
+             * @enum {string}
+             */
+            kind: "item_request";
+            /** Format: uuid */
+            requestId: string;
+            /** Format: uuid */
+            orderId: string;
+            /** @description La suma de sus líneas */
+            total: number;
+        };
+        TableProofRequest: {
+            /**
+             * Format: uuid
+             * @description Un método de transferencia de la sede para `table`
+             */
+            methodId: string;
+            proofKey: string;
+            uploadToken: string;
+            /** @description Todo el saldo o una parte (cada quien paga lo suyo); ≤ saldo */
+            amount: number;
+        };
+        TableAccount: {
+            table: {
+                name: string;
+            };
+            displayNumber: string;
+            items: {
+                productName: string;
+                quantity: number;
+                lineTotal: number;
+                discountAmount: number;
+                /**
+                 * @description requested = de una solicitud por confirmar: no suma al total ni al saldo
+                 * @enum {string}
+                 */
+                status: "confirmed" | "requested";
+                /** @description Nombre de la línea que acompaña */
+                upsellOf: string | null;
+                modifiers: {
+                    groupName: string;
+                    optionName: string;
+                    quantity: number;
+                }[];
+            }[];
+            subtotal: number;
+            discountTotal: number;
+            total: number;
+            /** @description Lo verificado, neto de devoluciones */
+            paid: number;
+            /** @description Lo que falta (≥ 0) */
+            balance: number;
+            /** @description Comprobantes enviados y aún por verificar: aviso para no pagar dos veces, no bloquea */
+            pendingVerification: number;
         };
         WebQuote: {
             lines: {
@@ -3973,6 +5822,8 @@ export interface components {
             }[];
             subtotal: number | null;
             discountTotal: number | null;
+            /** @description Tarifa del domicilio (0 en recoger); null si hay problemas */
+            deliveryFee: number | null;
             /** @description null si hay problemas */
             total: number | null;
             problems: {
@@ -4002,6 +5853,57 @@ export interface components {
              */
             contactAttempt: "reached" | "unreachable";
         };
+        RejectItemRequestRequest: {
+            reason: string;
+        };
+        OrderItemRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            orderId: string;
+            displayNumber: string;
+            tableName: string | null;
+            customerName: string | null;
+            /** @enum {string} */
+            status: "pending" | "accepted" | "rejected";
+            /** @description La suma de sus líneas (sin descuentos) */
+            total: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            decidedAt: string | null;
+            rejectionReason: string | null;
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                parentItemId: string;
+                productName: string;
+                quantity: number;
+                lineTotal: number;
+                notes: string | null;
+                isTakeaway: boolean;
+                status: string;
+            }[];
+        };
+        /** @description Mover la hora prometida (BR-DELIVERY-015): minutos o una hora. */
+        MovePromisedTimeRequest: {
+            /** @description Retrasar (+) o adelantar (−) desde la hora actual. */
+            minutes: number;
+        } | {
+            /**
+             * Format: date-time
+             * @description La hora prometida exacta.
+             */
+            promisedAt: string;
+        };
+        SendNotificationRequest: {
+            /**
+             * @description Hito del aviso al cliente (BR-DELIVERY-005)
+             * @enum {string}
+             */
+            milestone: "accepted" | "on_the_way" | "ready_for_pickup" | "time_changed" | "rejected" | "cancelled";
+        };
         CancelTrackingRequest: {
             reason?: string;
         };
@@ -4011,10 +5913,10 @@ export interface components {
             displayNumber: string;
             channel: string;
             /**
-             * @description Hito derivado (state-machines §6). confirmed = programado aceptado, la cocina empieza a prepararlo en prepStartsAt.
+             * @description Hito derivado (state-machines §6). confirmed = programado aceptado, la cocina empieza a prepararlo en prepStartsAt. on_the_way = domicilio en camino (3.7d-3).
              * @enum {string}
              */
-            milestone: "received" | "confirmed" | "preparing" | "ready" | "delivered" | "rejected" | "cancelled";
+            milestone: "received" | "confirmed" | "preparing" | "ready" | "on_the_way" | "delivered" | "rejected" | "cancelled";
             /** @description Solo mientras nadie lo ha aceptado. */
             cancellable: boolean;
             /** Format: date-time */
@@ -4032,6 +5934,12 @@ export interface components {
                 name: string | null;
                 phone: string | null;
             };
+            /** @description A dónde va el domicilio; null en recoger y mesa. */
+            delivery: {
+                address: string | null;
+                neighborhoodName: string;
+                directions: string | null;
+            } | null;
             notes: string | null;
             items: {
                 productName: string;
@@ -4063,6 +5971,95 @@ export interface components {
             };
             /** Format: date-time */
             createdAt: string;
+        };
+        UpdateDeliveryRequest: {
+            /** Format: uuid */
+            neighborhoodId: string;
+            address?: string;
+            directions?: string | null;
+        };
+        RequestCourierRequest: {
+            /**
+             * Format: uuid
+             * @description Otro contacto de domicilio; sin él, el predeterminado de la sede.
+             */
+            deliveryContactId?: string;
+        };
+        DispatchDeliveryRequest: {
+            /** @description El domiciliario que llegó. */
+            courierName?: string;
+            courierPhone?: string;
+        };
+        CourierRequestResult: {
+            text: string;
+            /** @description wa.me al WhatsApp del contacto con el mensaje. */
+            waUrl: string;
+            delivery: components["schemas"]["OrderDelivery"];
+        };
+        DeliveryBoardEntry: {
+            /** Format: uuid */
+            deliveryId: string;
+            /** Format: uuid */
+            orderId: string;
+            displayNumber: string;
+            /** @enum {string} */
+            status: "pending" | "requested" | "picked_up" | "delivered" | "failed";
+            neighborhoodName: string;
+            address: string | null;
+            /** Format: date-time */
+            promisedAt: string | null;
+            /** Format: date-time */
+            scheduledFor: string | null;
+            total: number;
+            /** @description Lo que falta cobrar (lo trae el domiciliario). */
+            balance: number;
+            deliveryContactName: string | null;
+            /** Format: date-time */
+            requestedAt: string | null;
+            /** Format: date-time */
+            pickedUpAt: string | null;
+            courierName: string | null;
+        };
+        FailDeliveryRequest: {
+            /** @example El cliente no contestó y nadie recibió */
+            reason: string;
+        };
+        CourierDeliveryView: {
+            displayNumber: string;
+            storeName: string;
+            /** @description De quien recibe. */
+            customerFirstName: string | null;
+            address: string | null;
+            neighborhoodName: string;
+            directions: string | null;
+            /** @enum {string} */
+            status: "pending" | "requested" | "picked_up" | "delivered" | "failed";
+            /** Format: date-time */
+            deliveredAt: string | null;
+        };
+        ResolveReviewRequest: {
+            /** @example Se cobró el precio viejo: se dejó así. */
+            note: string;
+        };
+        ReviewQueueItem: {
+            /** Format: uuid */
+            id: string;
+            displayNumber: string;
+            /** @enum {string} */
+            status: "pending_acceptance" | "open" | "closed" | "rejected" | "cancelled";
+            /** @enum {string} */
+            channel: "counter" | "table" | "delivery" | "pickup" | "rappi" | "didi";
+            total: number;
+            /** Format: date */
+            businessDate: string;
+            reviewReasons: ("stale_price" | "invalid_authorization" | "after_shift_close" | "table_occupied" | "archived_product" | "delivery_failed" | "role_revoked" | "state_conflict" | "clock_skew")[];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            reviewedAt: string | null;
+            /** Format: uuid */
+            reviewedBy: string;
+            reviewNote: string | null;
         };
         AssignNfcCardRequest: {
             /**
@@ -4105,7 +6102,8 @@ export interface components {
                 /** Format: uuid */
                 storeId: string;
                 /** @enum {string} */
-                role: "manager" | "cashier";
+                role: "manager" | "cashier" | "plant";
+                plantAccess: boolean;
             }[];
             authorizationMethods: {
                 totp: boolean;
@@ -4125,8 +6123,13 @@ export interface components {
             temporaryPassword: string | null;
         };
         SetStoreRoleRequest: {
-            /** @enum {string} */
-            role: "manager" | "cashier";
+            /**
+             * @description `plant`: opera solo la planta que aloja la sede, sin caja ni ventas (BR-INV-021).
+             * @enum {string}
+             */
+            role: "manager" | "cashier" | "plant";
+            /** @description Solo cajero: también opera la planta («acceso a planta»). Por defecto false. */
+            plantAccess?: boolean;
         };
         SetPinRequest: {
             /**
@@ -4210,11 +6213,307 @@ export interface components {
             /** @description Va en `Authorization: Device <credential>`. Guárdala en Android Keystore. */
             credential: string;
         };
+        CreateDeliveryContactRequest: {
+            name: string;
+            /**
+             * @description Se acepta escrito como sea («300 123 4567») y se guarda en E.164.
+             * @example 300 123 4567
+             */
+            phone: string;
+        };
+        /** @description Desactivar el predeterminado de alguna sede → 409 DELIVERY_CONTACT_IS_DEFAULT: primero se elige otro predeterminado. */
+        UpdateDeliveryContactRequest: {
+            name?: string;
+            /**
+             * @description Se acepta escrito como sea («300 123 4567») y se guarda en E.164.
+             * @example 300 123 4567
+             */
+            phone?: string;
+            isActive?: boolean;
+        };
+        SetDefaultDeliveryContactRequest: {
+            /**
+             * Format: uuid
+             * @description Activo. null lo quita.
+             */
+            deliveryContactId: string;
+        };
+        DeliveryContact: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * @description E.164
+             * @example +573001234567
+             */
+            phone: string;
+            isActive: boolean;
+            /** @description Sedes donde es el contacto predeterminado. */
+            defaultForStoreIds: string[];
+        };
+        DeliveryQuoteRequest: {
+            /** Format: uuid */
+            neighborhoodId: string;
+            /** @description La sede que eligió el cliente: si cubre el barrio, queda sugerida. */
+            storeSlug?: string;
+        };
+        ManualDeliveryQuoteRequest: {
+            /**
+             * @description not_listed: «Mi barrio no aparece». not_covered: la sede no lo cubre.
+             * @enum {string}
+             */
+            reason: "not_listed" | "not_covered";
+            /** @description El carrito. Solo nombres y cantidades: sin precios. */
+            items: {
+                /** Format: uuid */
+                productId: string;
+                quantity: number;
+            }[];
+            /** @description El barrio como lo escribe el cliente (si no está en la lista). */
+            neighborhoodName?: string;
+            address: string;
+        };
+        NeighborhoodSearchResult: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            city: string;
+            /** @description Sedes que lo cubren, por tarifa. */
+            stores: {
+                storeSlug: string;
+                storeName: string;
+                zoneName: string;
+                /** @description Tarifa del domicilio en COP. */
+                fee: number;
+            }[];
+        };
+        DeliveryQuote: {
+            covered: boolean;
+            neighborhood: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                city: string;
+            };
+            /** @description La que eligió el cliente si lo cubre; si no, la de menor tarifa. */
+            suggestedStoreSlug: string | null;
+            /** @description Sedes que lo cubren, por tarifa. */
+            options: {
+                storeSlug: string;
+                storeName: string;
+                zoneName: string;
+                /** @description Tarifa del domicilio en COP. */
+                fee: number;
+            }[];
+        };
+        ManualDeliveryQuote: {
+            text: string;
+            /** @description wa.me al WhatsApp de la sede con el texto. */
+            waUrl: string;
+        };
+        CreateDeliveryZoneRequest: {
+            name: string;
+            /** @description Tarifa en COP, mayor que 0: el domicilio siempre se cobra. */
+            fee: number;
+            /** @description Color de la zona en el mapa del panel (#RRGGBB). */
+            color?: string | null;
+        };
+        /** @description Sin DELETE: los pedidos guardan la zona y la tarifa como snapshot, así que cambiar la tarifa solo afecta los pedidos nuevos. Desactivarla conserva sus barrios. */
+        UpdateDeliveryZoneRequest: {
+            name?: string;
+            /** @description Tarifa en COP, mayor que 0: el domicilio siempre se cobra. */
+            fee?: number;
+            /** @description Color de la zona en el mapa del panel (#RRGGBB). */
+            color?: string | null;
+            isActive?: boolean;
+        };
+        SetZoneNeighborhoodsRequest: {
+            /** @description La lista completa de barrios de la zona (reemplaza la anterior). */
+            neighborhoodIds: string[];
+        };
+        DeliveryZone: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            storeId: string;
+            name: string;
+            fee: number;
+            color: string | null;
+            isActive: boolean;
+            neighborhoods: {
+                /** Format: uuid */
+                id: string;
+                city: string;
+                name: string;
+                isActive: boolean;
+            }[];
+        };
+        CreateNeighborhoodRequest: {
+            city: string;
+            name: string;
+            /** @description Otros nombres para la búsqueda («Managua» para Balmoral). Se quitan los repetidos y el igual al nombre. */
+            aliases?: string[];
+            /** @description Punto del barrio para el mapa del panel. null lo quita. */
+            location?: {
+                lat: number;
+                lng: number;
+            } | null;
+        };
+        /** @description Los pedidos guardan el nombre como snapshot: renombrar no cambia los anteriores. Desactivar lo saca de la búsqueda pública pero lo deja en sus zonas. */
+        UpdateNeighborhoodRequest: {
+            city?: string;
+            name?: string;
+            /** @description Otros nombres para la búsqueda («Managua» para Balmoral). Se quitan los repetidos y el igual al nombre. */
+            aliases?: string[];
+            /** @description Punto del barrio para el mapa del panel. null lo quita. */
+            location?: {
+                lat: number;
+                lng: number;
+            } | null;
+            isActive?: boolean;
+        };
+        Neighborhood: {
+            /** Format: uuid */
+            id: string;
+            city: string;
+            name: string;
+            aliases: string[];
+            location: {
+                lat: number;
+                lng: number;
+            } | null;
+            isActive: boolean;
+            /** @description Su zona en cada sede que lo cubre (a lo sumo una por sede). */
+            zones: {
+                /** Format: uuid */
+                storeId: string;
+                /** Format: uuid */
+                zoneId: string;
+                zoneName: string;
+                /** @description Tarifa de la zona en COP. */
+                fee: number;
+                /** @description Si la zona está activa. */
+                isActive: boolean;
+            }[];
+        };
         HealthResponse: {
             /** @enum {string} */
             status: "ok";
             /** @enum {string} */
             db: "up";
+        };
+        CreateTableRequest: {
+            /** @example Mesa 4 */
+            name: string;
+            /** @example Terraza */
+            area?: string | null;
+            /** @description Sin él, la mesa queda de última. */
+            sort?: number;
+            managerAuthorization?: components["schemas"]["ManagerAuthorization"] & unknown;
+        };
+        UpdateTableRequest: {
+            name?: string;
+            area?: string | null;
+            /** @description false = desactivar (no con una cuenta abierta). Una mesa nunca se borra. */
+            isActive?: boolean;
+            managerAuthorization?: components["schemas"]["ManagerAuthorization"] & unknown;
+        };
+        ReorderTablesRequest: {
+            /** @description Todas las mesas activas de la sede, en el orden nuevo. */
+            tableIds: string[];
+            managerAuthorization?: components["schemas"]["ManagerAuthorization"] & unknown;
+        };
+        Table: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            storeId: string;
+            name: string;
+            area: string | null;
+            sort: number;
+            isActive: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string | null;
+        };
+        Floor: {
+            areas: {
+                /** @description null = sin área. */
+                area: string | null;
+                tables: {
+                    /** Format: uuid */
+                    id: string;
+                    name: string;
+                    /**
+                     * @description pending = pedido QR por aceptar; occupied = cuenta abierta.
+                     * @enum {string}
+                     */
+                    status: "free" | "pending" | "occupied";
+                    order: {
+                        /** Format: uuid */
+                        id: string;
+                        status: string;
+                        displayNumber: string;
+                        openMinutes: number;
+                        total: number;
+                        balance: number;
+                        /** @description Solicitudes QR sobre la cuenta sin responder. */
+                        pendingRequests: number;
+                        /**
+                         * Format: date
+                         * @description Cuenta de una jornada anterior (olvidada al cerrar, BR-ORDER-005).
+                         */
+                        staleFromBusinessDate: string | null;
+                    } | null;
+                }[];
+            }[];
+        };
+        CreateTableTagRequest: {
+            /**
+             * @description QR impreso o etiqueta NFC grabada.
+             * @enum {string}
+             */
+            kind: "qr" | "nfc";
+            managerAuthorization?: components["schemas"]["ManagerAuthorization"] & unknown;
+        };
+        DeactivateTableTagRequest: {
+            managerAuthorization?: components["schemas"]["ManagerAuthorization"] & unknown;
+        };
+        TableTag: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "qr" | "nfc";
+            isActive: boolean;
+            /** @description La llave pública de la mesa (24 caracteres). */
+            code: string;
+            /**
+             * Format: uri
+             * @description Lo que se imprime en el QR o se graba en el NFC: TABLE_APP_BASE_URL/mesa/<code>.
+             */
+            url: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        TableTagScan: {
+            store: {
+                slug: string;
+                name: string;
+                /**
+                 * @description Con paused o closed se ve el menú, pero pedir responde 409.
+                 * @enum {string}
+                 */
+                status: "open" | "paused" | "closed";
+                message: string | null;
+            };
+            table: {
+                name: string;
+            };
+            /** @description Un pedido nuevo será una solicitud de ítems. */
+            hasOpenAccount: boolean;
+            /** @description Ya hay un pedido de la mesa por aceptar: otro pedido responde 409. */
+            hasPendingOrder: boolean;
         };
         CurrentCashShift: {
             /** @description El vivo (open/closing), aunque sea de otra jornada; si no hay, el de hoy ya cerrado; si no, null. Sin totales: se ven en el arqueo con autorización (3.4g). */
@@ -4307,6 +6606,11 @@ export interface components {
             unit: "g" | "ml" | "unit";
             /** @description Por defecto false. */
             isInventoried?: boolean;
+            /**
+             * @description Por defecto store.
+             * @enum {string}
+             */
+            defaultDestination?: "plant" | "store";
             managerAuthorization?: components["schemas"]["ManagerAuthorization"] & unknown;
         };
         UpdateSupplyRequest: {
@@ -4318,6 +6622,11 @@ export interface components {
             unit?: "g" | "ml" | "unit";
             /** @description Lo que se compra de este insumo entra a inventario (valor por defecto de la línea). */
             isInventoried?: boolean;
+            /**
+             * @description A dónde va normalmente lo que se compra (BR-INV-017): la planta o la tienda donde se registra la compra. La línea lo copia y se puede cambiar.
+             * @enum {string}
+             */
+            defaultDestination?: "plant" | "store";
             /**
              * Format: uuid
              * @description Moverlo de categoría (sin subcategoría nueva, queda sin subcategoría).
@@ -4353,6 +6662,11 @@ export interface components {
              */
             unit: "g" | "ml" | "unit";
             isInventoried: boolean;
+            /**
+             * @description A dónde va normalmente lo que se compra (BR-INV-017): la planta o la tienda donde se registra la compra. La línea lo copia y se puede cambiar.
+             * @enum {string}
+             */
+            defaultDestination: "plant" | "store";
             isActive: boolean;
             /** Format: uuid */
             expenseCategoryId: string;
@@ -4494,6 +6808,15 @@ export interface components {
             /** Format: date-time */
             lastPurchasedAt: string | null;
             isActive: boolean;
+            /**
+             * @description Destino por defecto del insumo (BR-INV-017).
+             * @enum {string}
+             */
+            destination: "plant" | "store";
+            /** @description Saldo en ese destino, en unidad base. Solo en la plantilla con `storeId`; `null` si el destino no existe o no ha arrancado su inventario. */
+            balanceQuantity: number | null;
+            /** @description Mínimo en ese destino (BR-INV-019); `null` si no hay o no aplica. */
+            minQuantity: number | null;
         };
         ExpenseLineInput: {
             /**
@@ -4511,6 +6834,8 @@ export interface components {
                 /** @enum {string} */
                 unit: "g" | "ml" | "unit";
                 isInventoried?: boolean;
+                /** @enum {string} */
+                defaultDestination?: "plant" | "store";
             };
             /**
              * Format: uuid
@@ -4535,6 +6860,11 @@ export interface components {
             costSource?: "entered" | "allocated";
             /** @description Por defecto, lo que diga el insumo (`isInventoried`). */
             entersInventory?: boolean;
+            /**
+             * @description A dónde entra a inventario (BR-INV-017): la planta o la tienda de la sede. Por defecto, el `defaultDestination` del insumo. Se ignora si la línea no entra a inventario.
+             * @enum {string}
+             */
+            destination?: "plant" | "store";
             description?: string;
         };
         ExpenseAllocationRequest: {
@@ -4684,6 +7014,8 @@ export interface components {
                 /** @enum {string} */
                 unit: "g" | "ml" | "unit";
                 isInventoried?: boolean;
+                /** @enum {string} */
+                defaultDestination?: "plant" | "store";
             };
             /**
              * Format: uuid
@@ -4708,6 +7040,11 @@ export interface components {
             costSource?: "entered" | "allocated";
             /** @description Por defecto, lo que diga el insumo (`isInventoried`). */
             entersInventory?: boolean;
+            /**
+             * @description A dónde entra a inventario (BR-INV-017): la planta o la tienda de la sede. Por defecto, el `defaultDestination` del insumo. Se ignora si la línea no entra a inventario.
+             * @enum {string}
+             */
+            destination?: "plant" | "store";
             description?: string;
         };
         RegisterCashMovementRequest: {
@@ -4964,6 +7301,27 @@ export interface components {
                 difference: number;
                 differenceReason: string | null;
             } | null;
+            /** @description Ajuste posterior (3.9c): pagos offline que llegaron con el turno ya cerrado. No entran en lo esperado ni en el cuadre, que quedan como al cerrar. */
+            lateAdjustments: {
+                total: number;
+                methods: {
+                    methodCode: string;
+                    amount: number;
+                    count: number;
+                }[];
+                payments: {
+                    /** Format: uuid */
+                    id: string;
+                    /** Format: uuid */
+                    orderId: string;
+                    /** Format: uuid */
+                    storePaymentMethodId: string;
+                    methodCode: string;
+                    amount: number;
+                    /** Format: date-time */
+                    createdAt: string;
+                }[];
+            };
         };
         /** @description Estado completo en la sede, para todos los canales (BR-CATALOG-002). */
         ProductStateRequest: {
@@ -5698,6 +8056,29 @@ export interface components {
             /** Format: date-time */
             updatedAt: string | null;
         };
+        UpdateOrganizationRequest: {
+            /**
+             * @description Grupo de Telegram de stock, aparte del de pedidos. null = sin alertas.
+             * @example -1001234567890
+             */
+            stockTelegramChatId?: string | null;
+            /**
+             * @description WhatsApp que recibe la lista de compras; se guarda en E.164. null = quien la envía elige el contacto.
+             * @example 300 123 4567
+             */
+            purchasesPhone?: string | null;
+        };
+        Organization: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            stockTelegramChatId: string | null;
+            /**
+             * @description E.164
+             * @example +573001234567
+             */
+            purchasesPhone: string | null;
+        };
         CreateStoreRequest: {
             name: string;
             phone?: string | null;
@@ -5877,7 +8258,9 @@ export interface components {
                 name: string;
                 slug: string;
                 /** @enum {string} */
-                role: "admin" | "manager" | "cashier";
+                role: "admin" | "manager" | "cashier" | "plant";
+                /** @description Opera la planta que aloja la sede. */
+                plantAccess: boolean;
                 isActive: boolean;
             }[];
         };
@@ -6058,9 +8441,16 @@ export interface components {
             /** @description Código del pedido en Rappi */
             externalRef: string | null;
             isLegacy: boolean;
+            /** @description Cuándo entró el pedido */
+            createdAt: string;
             customerName: string | null;
             customerPhone: string | null;
+            /** @description Pedidos cerrados del cliente hasta este (1 = nuevo); null sin cliente */
+            customerOrderCount: number | null;
             notes: string | null;
+            scheduledFor: string | null;
+            /** @description «¿Con cuánto pagas?» */
+            cashTendered: number | null;
             /** @description Códigos de los métodos cobrados */
             paymentMethods: string[];
             subtotal: number;
@@ -6069,6 +8459,29 @@ export interface components {
             manualDiscount: number;
             deliveryFee: number;
             total: number;
+            /** @description Las líneas vivas: «2x Churro clásico · 1x Chocolate» */
+            products: string | null;
+            /** @description Si recibe otra persona */
+            recipientName: string | null;
+            recipientPhone: string | null;
+            neighborhoodName: string | null;
+            address: string | null;
+            directions: string | null;
+            location: {
+                lat: number;
+                lng: number;
+            } | null;
+            zoneName: string | null;
+            /** @description Empresa de domicilios */
+            deliveryContactName: string | null;
+            courierName: string | null;
+            courierPhone: string | null;
+            deliveredAt: string | null;
+            /** @description Minutos desde que entró hasta que llegó (domicilio) o se entregó (recoger); null en lo demás */
+            deliveryMinutes: number | null;
+            policyAcceptedAt: string | null;
+            policyVersion: string | null;
+            notificationsOptIn: boolean;
             closedAt: string | null;
             cancelledAt: string | null;
         };
@@ -6188,6 +8601,11 @@ export interface components {
             /** @description Venta neta + compensación Rappi − gastos de caja − gastos externos */
             result: number;
             deliveryFees: number;
+            /** @description Minutos promedio desde que entra el pedido hasta que llega (domicilio) o se entrega (recoger), sin programados; null sin pedidos medidos (3.7d-4) */
+            deliveryTimes: {
+                delivery: number | null;
+                pickup: number | null;
+            };
             tips: number;
             waste: {
                 records: number;
@@ -6259,6 +8677,11 @@ export interface components {
                 /** @description Venta neta + compensación Rappi − gastos de caja − gastos externos */
                 result: number;
                 deliveryFees: number;
+                /** @description Minutos promedio desde que entra el pedido hasta que llega (domicilio) o se entrega (recoger), sin programados; null sin pedidos medidos (3.7d-4) */
+                deliveryTimes: {
+                    delivery: number | null;
+                    pickup: number | null;
+                };
                 tips: number;
                 waste: {
                     records: number;
@@ -6329,6 +8752,11 @@ export interface components {
                 /** @description Venta neta + compensación Rappi − gastos de caja − gastos externos */
                 result: number;
                 deliveryFees: number;
+                /** @description Minutos promedio desde que entra el pedido hasta que llega (domicilio) o se entrega (recoger), sin programados; null sin pedidos medidos (3.7d-4) */
+                deliveryTimes: {
+                    delivery: number | null;
+                    pickup: number | null;
+                };
                 tips: number;
                 waste: {
                     records: number;
@@ -6350,7 +8778,7 @@ export interface components {
             /** Format: date */
             businessDate: string;
             /** @enum {string} */
-            type: "item_void" | "order_cancel" | "manual_discount" | "manual_discount_remove" | "refund" | "payment_method_change" | "payment_verify_adjusted" | "movement_void" | "external_expense_void" | "waste_void" | "float_adjustment" | "cash_difference";
+            type: "item_void" | "order_cancel" | "manual_discount" | "manual_discount_remove" | "refund" | "payment_method_change" | "payment_verify_adjusted" | "movement_void" | "external_expense_void" | "waste_void" | "float_adjustment" | "cash_difference" | "late_payment";
             /** Format: uuid */
             storeId: string;
             entityType: string;
@@ -6392,6 +8820,200 @@ export interface components {
             };
             data: components["schemas"]["ControlEvent"][];
             nextCursor: string | null;
+        };
+        InventoryStockReport: {
+            /** Format: date */
+            asOf: string | null;
+            rows: {
+                /** Format: uuid */
+                locationId: string;
+                locationName: string;
+                /** @enum {string} */
+                itemType: "supply" | "preparation";
+                /** Format: uuid */
+                itemId: string;
+                itemName: string;
+                /** @enum {string} */
+                unit: "g" | "ml" | "unit";
+                /** @description Puede ser negativa (y entonces vale $0) */
+                quantity: number;
+                value: number;
+                /** @description COP por unidad, informativo */
+                unitCost: number | null;
+            }[];
+            locations: {
+                /** Format: uuid */
+                locationId: string;
+                locationName: string;
+                value: number;
+            }[];
+            totals: {
+                value: number;
+                negativeItems: number;
+            };
+        };
+        InventoryCountDifferencesReport: {
+            /** @description Con groupBy=item; si no, vacío */
+            items: {
+                id: string;
+                name: string;
+                /** @enum {string|null} */
+                itemType: "supply" | "preparation" | null;
+                /** @enum {string|null} */
+                unit: "g" | "ml" | "unit" | null;
+                shortageQuantity: number;
+                surplusQuantity: number;
+                /** @description Líneas contadas */
+                lines: number;
+                linesWithDifference: number;
+                /** @description Lo que faltó (positivo) */
+                shortageValue: number;
+                /** @description Lo que sobró */
+                surplusValue: number;
+                /** @description Sobrante − faltante; negativo = se perdió */
+                netValue: number;
+                /** @description Líneas valoradas en $0 sin costo */
+                costUnknownLines: number;
+            }[];
+            /** @description Con groupBy=count; si no, vacío */
+            counts: {
+                id: string;
+                /** Format: date */
+                businessDate: string | null;
+                locationName: string | null;
+                countedByName: string | null;
+                reviewedByName: string | null;
+                /** @description Líneas contadas */
+                lines: number;
+                linesWithDifference: number;
+                /** @description Lo que faltó (positivo) */
+                shortageValue: number;
+                /** @description Lo que sobró */
+                surplusValue: number;
+                /** @description Sobrante − faltante; negativo = se perdió */
+                netValue: number;
+                /** @description Líneas valoradas en $0 sin costo */
+                costUnknownLines: number;
+            }[];
+            totals: {
+                /** @description Líneas contadas */
+                lines: number;
+                linesWithDifference: number;
+                /** @description Lo que faltó (positivo) */
+                shortageValue: number;
+                /** @description Lo que sobró */
+                surplusValue: number;
+                /** @description Sobrante − faltante; negativo = se perdió */
+                netValue: number;
+                /** @description Líneas valoradas en $0 sin costo */
+                costUnknownLines: number;
+            };
+            /** @description Jornadas con turno cerrado sin contar un artículo de conteo diario */
+            missed: {
+                /** Format: uuid */
+                locationId: string;
+                locationName: string | null;
+                /** @enum {string|null} */
+                itemType: "supply" | "preparation" | null;
+                /** Format: uuid */
+                itemId: string;
+                itemName: string | null;
+                days: number;
+                /** Format: date */
+                lastDate: string;
+            }[];
+        };
+        InventoryLossesReport: {
+            rows: {
+                id: string;
+                name: string;
+                lines: number;
+                value: number;
+                costUnknownLines: number;
+                /**
+                 * @description Solo con item
+                 * @enum {string|null}
+                 */
+                itemType?: "supply" | "preparation" | null;
+                /**
+                 * @description Solo con item
+                 * @enum {string|null}
+                 */
+                unit?: "g" | "ml" | "unit" | null;
+                /** @description Solo con item */
+                quantity?: number;
+            }[];
+            totals: {
+                lines: number;
+                value: number;
+                costUnknownLines: number;
+            };
+        };
+        InventoryProductCostsReport: {
+            /** Format: uuid */
+            storeId: string;
+            /** Format: date */
+            businessDate: string;
+            rows: {
+                /** Format: uuid */
+                productId: string;
+                productName: string;
+                categoryName: string;
+                /** @description Cada tamaño sale en su propia fila */
+                variant: {
+                    /** Format: uuid */
+                    optionId: string;
+                    name: string;
+                } | null;
+                /** @description Tiene opciones a elegir (salsas, toppings): su costo no va incluido */
+                hasChoices: boolean;
+                /** @enum {string|null} */
+                costMissing: "location_not_started" | "recipe_missing" | "cost_unknown" | null;
+                cost: {
+                    dineIn: number | null;
+                    toGo: number | null;
+                };
+                channels: {
+                    /** @enum {string} */
+                    channel: "counter" | "table" | "delivery" | "pickup" | "rappi" | "didi";
+                    takeaway: boolean;
+                    price: number;
+                    tax: number;
+                    cost: number | null;
+                    margin: number | null;
+                    marginPct: number | null;
+                }[];
+            }[];
+        };
+        InventoryMarginsReport: {
+            rows: {
+                id: string;
+                name: string | null;
+                /** @description Unidades vendidas (todas) */
+                quantity: number;
+                /** @description Cobrado neto de descuento e impuesto, con costo confiable */
+                revenue: number;
+                cost: number;
+                margin: number;
+                marginPct: number | null;
+                /** @description Ventas sin costo confiable */
+                unreliableLines: number;
+                /** @description Lo cobrado en esas ventas: fuera del margen */
+                unreliableRevenue: number;
+            }[];
+            totals: {
+                /** @description Unidades vendidas (todas) */
+                quantity: number;
+                /** @description Cobrado neto de descuento e impuesto, con costo confiable */
+                revenue: number;
+                cost: number;
+                margin: number;
+                marginPct: number | null;
+                /** @description Ventas sin costo confiable */
+                unreliableLines: number;
+                /** @description Lo cobrado en esas ventas: fuera del margen */
+                unreliableRevenue: number;
+            };
         };
         CreatePreparationRequest: {
             /** @example Masa de churros */
@@ -6440,6 +9062,11 @@ export interface components {
                 /** @description En la unidad del ítem (insumo y preparación: su unidad base) */
                 quantity: number;
             }[];
+            /**
+             * Format: uuid
+             * @description Dónde se perdió (INV-4b): por defecto la tienda de la sede; la planta que esta sede hospeda exige acceso a planta. Cada línea sale de ahí al costo promedio (un producto, su receta con las líneas «siempre»).
+             */
+            locationId?: string;
         };
         VoidWasteRecordRequest: {
             reason: string;
@@ -6450,6 +9077,11 @@ export interface components {
             id: string;
             /** Format: uuid */
             storeId: string;
+            /**
+             * Format: uuid
+             * @description La ubicación de inventario; null si no existía al registrarla.
+             */
+            locationId: string;
             /** Format: date */
             businessDate: string;
             /** @enum {string} */
@@ -6483,6 +9115,679 @@ export interface components {
                 unit: "g" | "ml" | "unit";
                 quantity: number;
             }[];
+        };
+        CreateInventoryLocationRequest: {
+            /**
+             * Format: uuid
+             * @description La tienda de una ubicación `store`; la sede anfitriona de la `plant`.
+             */
+            storeId: string;
+            /** @enum {string} */
+            kind: "plant" | "store";
+            /** @example Planta */
+            name: string;
+        };
+        UpdateInventoryLocationRequest: {
+            name?: string;
+            isActive?: boolean;
+        };
+        InventoryLocation: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            storeId: string;
+            /** @enum {string} */
+            kind: "plant" | "store";
+            name: string;
+            /**
+             * Format: date-time
+             * @description null = no arrancó: nada mueve stock hasta su conteo de arranque (BR-INV-020).
+             */
+            inventoryStartedAt: string | null;
+            isActive: boolean;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        InventoryBalance: {
+            /** @enum {string} */
+            itemType: "supply" | "preparation";
+            /** Format: uuid */
+            supplyId: string;
+            /** Format: uuid */
+            preparationId: string;
+            itemName: string | null;
+            /** @enum {string} */
+            unit: "g" | "ml" | "unit";
+            /** @description En la unidad base; puede ser negativa. */
+            quantity: number;
+            minQuantity: number | null;
+            /** @enum {string} */
+            alertState: "ok" | "below_min" | "negative";
+            /** @description Se espera contarlo cada jornada (INV-7b). */
+            countDaily: boolean;
+            /** @description Solo encargado+ (COP). */
+            totalValue: number | null;
+            /** @description Solo encargado+: COP por unidad base, informativo (4 decimales). */
+            unitCost: number | null;
+        };
+        InventoryMovement: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            businessDate: string;
+            /** @enum {string} */
+            kind: "opening" | "purchase" | "sale" | "sale_return" | "waste" | "production_in" | "production_out" | "portioning_in" | "portioning_out" | "transfer_out" | "transfer_in" | "transfer_loss" | "count_adjustment";
+            /** @enum {string} */
+            itemType: "supply" | "preparation";
+            /** Format: uuid */
+            supplyId: string;
+            /** Format: uuid */
+            preparationId: string;
+            itemName: string | null;
+            /** @enum {string} */
+            unit: "g" | "ml" | "unit";
+            /** @description Con signo: + entra, − sale. */
+            quantity: number;
+            /** @description COP, con el signo de la cantidad. */
+            value: number;
+            /** @description Salió a costo 0 sin costo conocido. */
+            costUnknown: boolean;
+            quantityAfter: number;
+            valueAfter: number;
+            /** @enum {string} */
+            sourceType: "opening_count" | "expense_line" | "order_item" | "waste_line" | "production_record" | "portioning_record" | "transfer" | "stock_count";
+            /** Format: uuid */
+            sourceId: string;
+            /** Format: uuid */
+            reversesId: string;
+            /** Format: uuid */
+            recordedBy: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        CreateStockCountRequest: {
+            /**
+             * @description `opening` = arranque (encargado+, una vez, con costo). `regular` = conteo a ciegas y parcial (personal de la ubicación, ya arrancada).
+             * @enum {string}
+             */
+            kind: "opening" | "regular";
+        };
+        SetStockCountLinesRequest: {
+            lines: {
+                /** Format: uuid */
+                supplyId?: string;
+                /** Format: uuid */
+                preparationId?: string;
+                /** @description Lo contado, en la unidad base. */
+                countedQuantity: number;
+                /**
+                 * @description Arranque (obligatorio): COP que cuestan `unitCostQuantity` unidades.
+                 * @example 3200
+                 */
+                unitCostValue?: number;
+                /**
+                 * @description Arranque: la cantidad de ese costo.
+                 * @example 1000
+                 */
+                unitCostQuantity?: number;
+            }[];
+        };
+        RejectStockCountRequest: {
+            note: string;
+        };
+        ApproveStockCountRequest: {
+            note?: string;
+        };
+        VoidStockCountRequest: {
+            reason: string;
+        };
+        StockCountSummary: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            locationId: string;
+            /** Format: uuid */
+            storeId: string;
+            /** Format: date */
+            businessDate: string;
+            /** @enum {string} */
+            kind: "opening" | "regular";
+            /** @enum {string} */
+            status: "open" | "submitted" | "approved" | "rejected" | "voided";
+            /** Format: uuid */
+            countedBy: string;
+            /** Format: date-time */
+            submittedAt: string | null;
+            /** Format: uuid */
+            reviewedBy: string;
+            /** Format: date-time */
+            reviewedAt: string | null;
+            /** Format: date-time */
+            voidedAt: string | null;
+            lineCount: number;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        StockCount: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            locationId: string;
+            /** Format: uuid */
+            storeId: string;
+            /** Format: date */
+            businessDate: string;
+            /** @enum {string} */
+            kind: "opening" | "regular";
+            /** @enum {string} */
+            status: "open" | "submitted" | "approved" | "rejected" | "voided";
+            /** Format: uuid */
+            countedBy: string;
+            /** Format: date-time */
+            submittedAt: string | null;
+            /** Format: uuid */
+            reviewedBy: string;
+            /** Format: date-time */
+            reviewedAt: string | null;
+            reviewNote: string | null;
+            /** Format: uuid */
+            voidedBy: string;
+            /** Format: date-time */
+            voidedAt: string | null;
+            voidReason: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            lines: {
+                /** @enum {string} */
+                itemType: "supply" | "preparation";
+                /** Format: uuid */
+                supplyId: string;
+                /** Format: uuid */
+                preparationId: string;
+                itemName: string | null;
+                /** @enum {string} */
+                unit: "g" | "ml" | "unit";
+                countedQuantity: number;
+                /** @description El saldo al enviar. null mientras está abierto (a ciegas) y siempre para el cajero y el rol planta: solo lo ve encargado+ o admin. */
+                expectedQuantity: number | null;
+                /** @description Contado − esperado (encargado+). null si la línea fue reemplazada. */
+                difference: number | null;
+                /** @description COP con signo del ajuste (encargado+, regular): estimado al promedio si está por aprobar, el real si se aprobó. null = sin costo conocido o no visible. */
+                differenceValue: number | null;
+                /**
+                 * Format: uuid
+                 * @description Un conteo enviado después volvió a contar el artículo: esta línea no ajusta.
+                 */
+                supersededByCountId: string;
+                unitCostValue: number | null;
+                unitCostQuantity: number | null;
+            }[];
+        };
+        SetInventoryItemSettingsRequest: {
+            /** Format: uuid */
+            supplyId?: string;
+            /** Format: uuid */
+            preparationId?: string;
+            /** @description Se espera contarlo cada jornada. */
+            countDaily?: boolean;
+            /** @description Mínimo en la unidad base: al llegar a él se avisa. null = sin mínimo. */
+            minQuantity?: number | null;
+        };
+        InventoryItemSettings: {
+            /** @enum {string} */
+            itemType: "supply" | "preparation";
+            /** Format: uuid */
+            supplyId: string;
+            /** Format: uuid */
+            preparationId: string;
+            itemName: string;
+            /** @enum {string} */
+            unit: "g" | "ml" | "unit";
+            countDaily: boolean;
+            minQuantity: number | null;
+            /** @enum {string} */
+            alertState: "ok" | "below_min" | "negative";
+        };
+        CountSheet: {
+            data: {
+                /** @enum {string} */
+                itemType: "supply" | "preparation";
+                /** Format: uuid */
+                supplyId: string;
+                /** Format: uuid */
+                preparationId: string;
+                itemName: string;
+                /** @enum {string} */
+                unit: "g" | "ml" | "unit";
+                countDaily: boolean;
+                /** @description Ya está en un conteo abierto de la ubicación (no se puede agregar a otro). */
+                inOpenCount: boolean;
+            }[];
+        };
+        DailyCountStatus: {
+            /** Format: date */
+            businessDate: string;
+            /** @description Cada artículo de conteo diario aparece en un conteo regular enviado o aprobado de la jornada. Informativo: nunca bloquea caja ni ventas. */
+            covered: boolean;
+            pending: {
+                /** @enum {string} */
+                itemType: "supply" | "preparation";
+                /** Format: uuid */
+                supplyId: string;
+                /** Format: uuid */
+                preparationId: string;
+                itemName: string;
+                /** @enum {string} */
+                unit: "g" | "ml" | "unit";
+            }[];
+        };
+        SetRecipeRequest: {
+            /** @description Vacía = «no consume»: queda configurada sin líneas. */
+            lines: {
+                /** Format: uuid */
+                supplyId?: string;
+                /** Format: uuid */
+                preparationId?: string;
+                /** @description Por 1 unidad, en la unidad base. */
+                quantity: number;
+                /**
+                 * @description Por defecto `always`. `to_go`: para llevar; `dine_in`: en el local.
+                 * @enum {string}
+                 */
+                condition?: "always" | "to_go" | "dine_in";
+            }[];
+        };
+        SetFormulaRequest: {
+            /**
+             * @description Cantidad de referencia, en la unidad de la preparación.
+             * @example 10000
+             */
+            yieldQuantity: number;
+            note?: string;
+            lines: {
+                /** Format: uuid */
+                supplyId?: string;
+                /** Format: uuid */
+                preparationId?: string;
+                /** @description Por 1 unidad, en la unidad base. */
+                quantity: number;
+            }[];
+        };
+        Recipe: {
+            /** @description false = nunca configurada (reporte). */
+            configured: boolean;
+            /** Format: date-time */
+            updatedAt: string | null;
+            lines: {
+                /** @enum {string} */
+                itemType: "supply" | "preparation";
+                /** Format: uuid */
+                supplyId: string;
+                /** Format: uuid */
+                preparationId: string;
+                itemName: string | null;
+                /** @enum {string} */
+                unit: "g" | "ml" | "unit";
+                quantity: number;
+                /** @enum {string} */
+                condition: "always" | "to_go" | "dine_in";
+                /** @description Solo con `locationId` (COP). */
+                cost: number | null;
+            }[];
+            /** @description Total para llevar y en el local; null = algún costo desconocido. */
+            cost: {
+                /** Format: uuid */
+                locationId: string;
+                toGo: number | null;
+                dineIn: number | null;
+            } | null;
+        };
+        PreparationFormula: {
+            /** Format: uuid */
+            preparationId: string;
+            yieldQuantity: number;
+            note: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+            lines: {
+                /** @enum {string} */
+                itemType: "supply" | "preparation";
+                /** Format: uuid */
+                supplyId: string;
+                /** Format: uuid */
+                preparationId: string;
+                itemName: string | null;
+                /** @enum {string} */
+                unit: "g" | "ml" | "unit";
+                quantity: number;
+            }[];
+        };
+        MissingRecipes: {
+            products: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            }[];
+            options: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                groupName: string;
+            }[];
+        };
+        ShoppingListItem: {
+            /** @enum {string} */
+            itemType: "supply" | "preparation";
+            /** Format: uuid */
+            supplyId: string;
+            /** Format: uuid */
+            preparationId: string;
+            itemName: string;
+            /** Format: uuid */
+            locationId: string;
+            locationName: string;
+            /** @enum {string} */
+            unit: "g" | "ml" | "unit";
+            quantity: number;
+            minQuantity: number | null;
+            /** @enum {string} */
+            alertState: "ok" | "below_min" | "negative";
+        };
+        ShoppingList: {
+            /** @description Insumos: se compran. */
+            toBuy: components["schemas"]["ShoppingListItem"][];
+            /** @description Preparaciones: se producen o se trasladan. */
+            toProduce: components["schemas"]["ShoppingListItem"][];
+            /** @description El mensaje completo, para copiar. */
+            text: string | null;
+            /** @description wa.me al número de compras. Si no cabe, termina en «… y N más». */
+            waUrl: string | null;
+        };
+        RegisterProductionRequest: {
+            /**
+             * Format: date
+             * @description Por defecto la jornada de hoy; hasta 7 días antes, nunca futura.
+             */
+            businessDate?: string;
+            /**
+             * Format: uuid
+             * @description Lo producido (masa, salsa, mezcla de helado).
+             */
+            preparationId: string;
+            /** @description Lo que salió, en la unidad base. */
+            quantity: number;
+            note?: string;
+            inputs: {
+                /** Format: uuid */
+                supplyId?: string;
+                /** Format: uuid */
+                preparationId?: string;
+                /** @description Lo real consumido (la fórmula solo precarga en la tablet). */
+                quantity: number;
+            }[];
+        };
+        RegisterPortioningRequest: {
+            /**
+             * Format: date
+             * @description Por defecto la jornada de hoy; hasta 7 días antes, nunca futura.
+             */
+            businessDate?: string;
+            /**
+             * Format: uuid
+             * @description La masa que se porcionó.
+             */
+            sourcePreparationId: string;
+            note?: string;
+            lines: {
+                /**
+                 * Format: uuid
+                 * @description El tipo de churro.
+                 */
+                preparationId: string;
+                /** @description Unidades contadas. */
+                quantity: number;
+                /** @description Gramos de masa de la línea. */
+                sourceQuantity: number;
+            }[];
+        };
+        VoidInventoryRecordRequest: {
+            reason: string;
+        };
+        ProductionRecord: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            locationId: string;
+            /** Format: uuid */
+            storeId: string;
+            /** Format: date */
+            businessDate: string;
+            note: string | null;
+            /** Format: uuid */
+            recordedBy: string;
+            recordedByName: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            voidedAt: string | null;
+            /** Format: uuid */
+            voidedBy: string;
+            voidReason: string | null;
+            /** Format: uuid */
+            preparationId: string;
+            preparationName: string;
+            /** @enum {string} */
+            unit: "g" | "ml" | "unit";
+            quantity: number;
+            inputs: {
+                /** @enum {string} */
+                itemType: "supply" | "preparation";
+                /** Format: uuid */
+                supplyId: string;
+                /** Format: uuid */
+                preparationId: string;
+                itemName: string;
+                /** @enum {string} */
+                unit: "g" | "ml" | "unit";
+                /** @description Lo real consumido. */
+                quantity: number;
+                /** @description Lo que pedía la fórmula escalada a lo producido (servidor); null sin ella. */
+                formulaQuantity: number | null;
+            }[];
+        };
+        PortioningRecord: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            locationId: string;
+            /** Format: uuid */
+            storeId: string;
+            /** Format: date */
+            businessDate: string;
+            note: string | null;
+            /** Format: uuid */
+            recordedBy: string;
+            recordedByName: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            voidedAt: string | null;
+            /** Format: uuid */
+            voidedBy: string;
+            voidReason: string | null;
+            /** Format: uuid */
+            sourcePreparationId: string;
+            sourcePreparationName: string;
+            lines: {
+                /** Format: uuid */
+                preparationId: string;
+                preparationName: string;
+                quantity: number;
+                sourceQuantity: number;
+            }[];
+        };
+        SendTransferRequest: {
+            /** Format: uuid */
+            fromLocationId: string;
+            /** Format: uuid */
+            toLocationId: string;
+            note?: string;
+            lines: {
+                /** Format: uuid */
+                supplyId?: string;
+                /** Format: uuid */
+                preparationId?: string;
+                quantity: number;
+            }[];
+        };
+        ReceiveTransferRequest: {
+            lines: {
+                /** Format: uuid */
+                lineId: string;
+                /** @description Lo que llegó (0 si nada). */
+                quantityReceived: number;
+                /**
+                 * @description Obligatorio si llegó menos de lo enviado.
+                 * @enum {string}
+                 */
+                lossReason?: "short" | "damaged" | "rejected";
+                lossNote?: string;
+            }[];
+        };
+        Transfer: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            fromLocationId: string;
+            fromLocationName: string;
+            /** Format: uuid */
+            fromStoreId: string;
+            /** Format: uuid */
+            toLocationId: string;
+            toLocationName: string;
+            /** Format: uuid */
+            toStoreId: string;
+            /** @enum {string} */
+            status: "sent" | "received" | "voided";
+            note: string | null;
+            /** Format: uuid */
+            sentBy: string;
+            sentByName: string;
+            /** Format: date-time */
+            sentAt: string;
+            /** Format: uuid */
+            receivedBy: string;
+            /** Format: date-time */
+            receivedAt: string | null;
+            /** Format: uuid */
+            voidedBy: string;
+            /** Format: date-time */
+            voidedAt: string | null;
+            voidReason: string | null;
+            lines: {
+                /** Format: uuid */
+                id: string;
+                /** @enum {string} */
+                itemType: "supply" | "preparation";
+                /** Format: uuid */
+                supplyId: string;
+                /** Format: uuid */
+                preparationId: string;
+                itemName: string;
+                /** @enum {string} */
+                unit: "g" | "ml" | "unit";
+                quantitySent: number;
+                quantityReceived: number | null;
+                /** @enum {string|null} */
+                lossReason: "short" | "damaged" | "rejected" | null;
+                lossNote: string | null;
+            }[];
+        };
+        SyncPushRequest: {
+            /** @description En el orden en que ocurrieron. Máximo 100. */
+            operations: {
+                /**
+                 * Format: uuid
+                 * @description UUIDv7 de la operación: la llave de idempotencia.
+                 */
+                opId: string;
+                type: string;
+                /**
+                 * Format: date-time
+                 * @description Cuándo ocurrió en la tablet (UTC).
+                 */
+                occurredAt: string;
+                /** Format: uuid */
+                userId: string;
+                /** Format: uuid */
+                sessionId: string;
+                payload?: unknown;
+            }[];
+        };
+        SyncPushResponse: {
+            results: {
+                /** Format: uuid */
+                opId: string;
+                /** @enum {string} */
+                status: "accepted" | "accepted_flagged" | "rejected";
+                code?: string;
+                flags?: ("stale_price" | "invalid_authorization" | "after_shift_close" | "table_occupied" | "archived_product" | "delivery_failed" | "role_revoked" | "state_conflict" | "clock_skew")[];
+            }[];
+        };
+        SyncStore: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            timezone: string;
+            /** @description HH:MM. Con él la tablet calcula la jornada para numerar T1-014. */
+            businessDayCutoff: string;
+            isActive: boolean;
+            /** @description Qué autorizaciones del encargado habilitó la organización. */
+            authorizationMethods: ("totp" | "nfc")[];
+        };
+        SyncStaff: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            role: "admin" | "manager" | "cashier" | "plant";
+            canPinLogin: boolean;
+            /** @description sha256 del UID de la tarjeta, solo de encargados y admins: la tablet valida la tarjeta sin conexión y el servidor la revalida al sincronizar (ADR-014). */
+            nfcCardHash: string | null;
+        };
+        SyncBootstrap: {
+            cursor: number;
+            device: {
+                /** Format: uuid */
+                id: string;
+                /** @description Prefijo offline (T1). */
+                numberPrefix: string | null;
+            };
+            sections: {
+                store: components["schemas"]["SyncStore"];
+                menu: {
+                    counter: components["schemas"]["PosMenu"];
+                    table: components["schemas"]["PosMenu"];
+                };
+                tables: components["schemas"]["Table"][];
+                paymentMethods: components["schemas"]["StorePaymentMethod"][];
+                staff: components["schemas"]["SyncStaff"][];
+            };
+        };
+        SyncPull: {
+            nextCursor: number;
+            changed: ("store" | "menu" | "tables" | "paymentMethods" | "staff")[];
+            /** @description Solo las secciones de `changed`, completas: la tablet reemplaza cada una. */
+            sections: {
+                store?: components["schemas"]["SyncStore"];
+                menu?: {
+                    counter: components["schemas"]["PosMenu"];
+                    table: components["schemas"]["PosMenu"];
+                };
+                tables?: components["schemas"]["Table"][];
+                paymentMethods?: components["schemas"]["StorePaymentMethod"][];
+                staff?: components["schemas"]["SyncStaff"][];
+            };
         };
     };
     responses: never;
@@ -7370,7 +10675,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SendOrderRequest"];
+            };
+        };
         responses: {
             /** @description Comanda */
             201: {
@@ -7419,6 +10728,15 @@ export interface operations {
             };
             /** @description ORDER_NOT_OPEN · ORDER_CHANNEL_NO_KITCHEN · ORDER_NOTHING_TO_SEND · ORDER_ITEM_INCOMPLETE · IDEMPOTENCY_IN_PROGRESS */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9086,12 +12404,115 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** @description Aviso wa.me que el empleado abre; null sin teléfono o sin avisos aceptados */
-                        customerNotice?: {
-                            text: string;
-                            /** Format: uri */
-                            waLink: string;
-                        } | null;
+                        /** Format: uuid */
+                        id: string;
+                        /** Format: uuid */
+                        storeId: string;
+                        channel: string;
+                        source: string;
+                        status: string;
+                        /** @example #001 */
+                        displayNumber: string;
+                        /**
+                         * Format: date
+                         * @description Jornada operativa de la sede.
+                         */
+                        businessDate: string;
+                        /** Format: uuid */
+                        tableId: string;
+                        referenceLabel: string | null;
+                        /** @description Código del pedido en la app de Rappi (solo `rappi`). */
+                        externalRef: string | null;
+                        customerName: string | null;
+                        customerPhone: string | null;
+                        notes: string | null;
+                        /**
+                         * Format: date-time
+                         * @description Pedido web programado: la franja elegida. null = «ya».
+                         */
+                        scheduledFor: string | null;
+                        /** @description Pedido web en efectivo: «¿con cuánto pagas?». No es un pago. */
+                        cashTendered: number | null;
+                        /** @description Para revisión del encargado (p. ej. entrega fallida, 3.7d-3). */
+                        needsReview: boolean;
+                        /**
+                         * Format: date-time
+                         * @description Hora prometida (BR-DELIVERY-015): al aceptar, la franja o ahora + el tiempo estimado máximo de la sede. null antes de aceptar y en cuentas del POS.
+                         */
+                        promisedAt: string | null;
+                        subtotal: number;
+                        discountTotal: number;
+                        deliveryFee: number;
+                        taxTotal: number;
+                        total: number;
+                        /** Format: uuid */
+                        createdByUserId: string;
+                        /** Format: uuid */
+                        deviceId: string;
+                        /** Format: date-time */
+                        createdAt: string;
+                        /** Format: date-time */
+                        updatedAt: string | null;
+                        /** @description En su orden; cada upsell tras su línea. */
+                        items: components["schemas"]["OrderItem"][];
+                        /** @description Los descuentos vivos (3.3e). Su suma es discountTotal; cada línea trae su parte en discountAmount. */
+                        discounts: {
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {string} */
+                            type: "coupon" | "manual";
+                            couponCode: string | null;
+                            /** @enum {string} */
+                            valueType: "percent" | "fixed" | "free_product";
+                            percentBps: number | null;
+                            fixedAmount: number | null;
+                            /** @description Lo que descuenta hoy; se recalcula con cada cambio de ítems. */
+                            amount: number;
+                            reason: string | null;
+                        }[];
+                        /** @description Las comandas de la cuenta, en orden. */
+                        kitchenTickets: {
+                            /** Format: uuid */
+                            id: string;
+                            sequence: number;
+                            type: string;
+                            status: string;
+                            /**
+                             * Format: date-time
+                             * @description Programado: cuándo debe dispararse (hora − scheduledPrepMinutes). null = normal.
+                             */
+                            fireAt: string | null;
+                            /**
+                             * Format: date-time
+                             * @description Cuándo la vio la cocina. null = en espera; el POS resalta las que tienen fireAt ≤ ahora y siguen en espera.
+                             */
+                            firedAt: string | null;
+                            /** Format: date-time */
+                            createdAt: string;
+                        }[];
+                        /** @description En orden cronológico. */
+                        statusHistory: {
+                            /** @description null al crear el pedido. */
+                            fromStatus: string | null;
+                            toStatus: string;
+                            /** Format: uuid */
+                            userId: string;
+                            /** Format: uuid */
+                            deviceId: string;
+                            reason: string | null;
+                            /** Format: date-time */
+                            createdAt: string;
+                        }[];
+                        /** @description Los pagos de la cuenta en el orden en que se registraron. */
+                        payments: components["schemas"]["Payment"][];
+                        /** @description Pagado neto: verificados − devoluciones. */
+                        paid: number;
+                        /** @description total − paid (derivado, nunca guardado). */
+                        balance: number;
+                        /** @description Solo en domicilio (3.7d-1). */
+                        delivery: components["schemas"]["OrderDelivery"] | null;
+                        /** @description Avisos wa.me al cliente (3.7e-1), solo en domicilio y recoger (null en lo demás). Se envían con POST /orders/{id}/notifications. */
+                        notices: components["schemas"]["OrderNotice"][] | null;
                     } & {
                         [key: string]: unknown;
                     };
@@ -9162,12 +12583,115 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** @description Aviso wa.me que el empleado abre; null sin teléfono o sin avisos aceptados */
-                        customerNotice?: {
-                            text: string;
-                            /** Format: uri */
-                            waLink: string;
-                        } | null;
+                        /** Format: uuid */
+                        id: string;
+                        /** Format: uuid */
+                        storeId: string;
+                        channel: string;
+                        source: string;
+                        status: string;
+                        /** @example #001 */
+                        displayNumber: string;
+                        /**
+                         * Format: date
+                         * @description Jornada operativa de la sede.
+                         */
+                        businessDate: string;
+                        /** Format: uuid */
+                        tableId: string;
+                        referenceLabel: string | null;
+                        /** @description Código del pedido en la app de Rappi (solo `rappi`). */
+                        externalRef: string | null;
+                        customerName: string | null;
+                        customerPhone: string | null;
+                        notes: string | null;
+                        /**
+                         * Format: date-time
+                         * @description Pedido web programado: la franja elegida. null = «ya».
+                         */
+                        scheduledFor: string | null;
+                        /** @description Pedido web en efectivo: «¿con cuánto pagas?». No es un pago. */
+                        cashTendered: number | null;
+                        /** @description Para revisión del encargado (p. ej. entrega fallida, 3.7d-3). */
+                        needsReview: boolean;
+                        /**
+                         * Format: date-time
+                         * @description Hora prometida (BR-DELIVERY-015): al aceptar, la franja o ahora + el tiempo estimado máximo de la sede. null antes de aceptar y en cuentas del POS.
+                         */
+                        promisedAt: string | null;
+                        subtotal: number;
+                        discountTotal: number;
+                        deliveryFee: number;
+                        taxTotal: number;
+                        total: number;
+                        /** Format: uuid */
+                        createdByUserId: string;
+                        /** Format: uuid */
+                        deviceId: string;
+                        /** Format: date-time */
+                        createdAt: string;
+                        /** Format: date-time */
+                        updatedAt: string | null;
+                        /** @description En su orden; cada upsell tras su línea. */
+                        items: components["schemas"]["OrderItem"][];
+                        /** @description Los descuentos vivos (3.3e). Su suma es discountTotal; cada línea trae su parte en discountAmount. */
+                        discounts: {
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {string} */
+                            type: "coupon" | "manual";
+                            couponCode: string | null;
+                            /** @enum {string} */
+                            valueType: "percent" | "fixed" | "free_product";
+                            percentBps: number | null;
+                            fixedAmount: number | null;
+                            /** @description Lo que descuenta hoy; se recalcula con cada cambio de ítems. */
+                            amount: number;
+                            reason: string | null;
+                        }[];
+                        /** @description Las comandas de la cuenta, en orden. */
+                        kitchenTickets: {
+                            /** Format: uuid */
+                            id: string;
+                            sequence: number;
+                            type: string;
+                            status: string;
+                            /**
+                             * Format: date-time
+                             * @description Programado: cuándo debe dispararse (hora − scheduledPrepMinutes). null = normal.
+                             */
+                            fireAt: string | null;
+                            /**
+                             * Format: date-time
+                             * @description Cuándo la vio la cocina. null = en espera; el POS resalta las que tienen fireAt ≤ ahora y siguen en espera.
+                             */
+                            firedAt: string | null;
+                            /** Format: date-time */
+                            createdAt: string;
+                        }[];
+                        /** @description En orden cronológico. */
+                        statusHistory: {
+                            /** @description null al crear el pedido. */
+                            fromStatus: string | null;
+                            toStatus: string;
+                            /** Format: uuid */
+                            userId: string;
+                            /** Format: uuid */
+                            deviceId: string;
+                            reason: string | null;
+                            /** Format: date-time */
+                            createdAt: string;
+                        }[];
+                        /** @description Los pagos de la cuenta en el orden en que se registraron. */
+                        payments: components["schemas"]["Payment"][];
+                        /** @description Pagado neto: verificados − devoluciones. */
+                        paid: number;
+                        /** @description total − paid (derivado, nunca guardado). */
+                        balance: number;
+                        /** @description Solo en domicilio (3.7d-1). */
+                        delivery: components["schemas"]["OrderDelivery"] | null;
+                        /** @description Avisos wa.me al cliente (3.7e-1), solo en domicilio y recoger (null en lo demás). Se envían con POST /orders/{id}/notifications. */
+                        notices: components["schemas"]["OrderNotice"][] | null;
                     } & {
                         [key: string]: unknown;
                     };
@@ -9298,7 +12822,65 @@ export interface operations {
             };
         };
     };
-    "orders.readyNotice": {
+    "orderItemRequests.list": {
+        parameters: {
+            query?: {
+                /** @description nextCursor de la página anterior */
+                cursor?: string;
+                limit?: number;
+                status?: "pending" | "accepted" | "rejected";
+            };
+            header?: never;
+            path: {
+                storeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Página de solicitudes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["OrderItemRequest"][];
+                        /** @description null = no hay más páginas */
+                        nextCursor: string | null;
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "orderItemRequests.accept": {
         parameters: {
             query?: never;
             header?: never;
@@ -9309,23 +12891,244 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Aviso */
+            /** @description Detalle de la cuenta y la comanda */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description ORDER_ITEM_REQUEST_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVALID_STATE_TRANSITION · CASH_SHIFT_NOT_OPEN · CASH_SHIFT_CLOSING */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "orderItemRequests.addItems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AddItemsRequest"];
+            };
+        };
+        responses: {
+            /** @description Detalle de la cuenta */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description ORDER_ITEM_REQUEST_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVALID_STATE_TRANSITION · CASH_SHIFT_NOT_OPEN · PRODUCT_NOT_AVAILABLE · IDEMPOTENCY_IN_PROGRESS */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "orderItemRequests.reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RejectItemRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description Detalle de la cuenta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description ORDER_ITEM_REQUEST_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVALID_STATE_TRANSITION */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "orders.movePromisedTime": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["MovePromisedTimeRequest"];
+            };
+        };
+        responses: {
+            /** @description Detalle del pedido */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        /** @description Aviso wa.me que el empleado abre; null sin teléfono o sin avisos aceptados */
-                        customerNotice: {
-                            text: string;
-                            /** Format: uri */
-                            waLink: string;
-                        } | null;
+                    "application/json": components["schemas"]["OrderDetail"] & {
+                        /** @description Programado cuya comanda ya salió a cocina: avisar al personal. */
+                        kitchenTicketAlreadyFired: boolean;
                     };
                 };
             };
-            /** @description VALIDATION_ERROR · INVALID_JSON */
+            /** @description VALIDATION_ERROR */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -9361,8 +13164,122 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description ORDER_NOT_READY_NOTICE */
+            /** @description PROMISED_TIME_NOT_EDITABLE */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PROMISED_TIME_IN_PAST · PROMISED_TIME_UNCHANGED */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "orders.sendNotification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SendNotificationRequest"];
+            };
+        };
+        responses: {
+            /** @description El aviso para abrir en WhatsApp */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * @description Hito del aviso al cliente (BR-DELIVERY-005)
+                         * @enum {string}
+                         */
+                        milestone: "accepted" | "on_the_way" | "ready_for_pickup" | "time_changed" | "rejected" | "cancelled";
+                        text: string;
+                        /** Format: uri */
+                        waLink: string;
+                        /** Format: date-time */
+                        sentAt: string;
+                        /**
+                         * Format: date-time
+                         * @description Reenvío: cuándo se envió la primera vez. null = nuevo.
+                         */
+                        alreadySentAt: string | null;
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description ORDER_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description NOTIFICATION_NOT_AVAILABLE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9448,7 +13365,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description La comanda y el aviso */
+            /** @description La comanda */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9471,12 +13388,6 @@ export interface operations {
                             /** Format: date-time */
                             createdAt: string;
                         };
-                        /** @description Aviso wa.me que el empleado abre; null sin teléfono o sin avisos aceptados */
-                        customerNotice: {
-                            text: string;
-                            /** Format: uri */
-                            waLink: string;
-                        } | null;
                     };
                 };
             };
@@ -9611,6 +13522,335 @@ export interface operations {
             };
         };
     };
+    "kitchenTickets.screen": {
+        parameters: {
+            query?: {
+                /** @description `active` (por defecto): ya en cocina y sin entregar, más las anulaciones sin «Visto». `scheduled`: programados en espera, por hora de preparar. `ready`: listas para entregar. */
+                status?: "active" | "scheduled" | "ready";
+            };
+            header?: never;
+            path: {
+                storeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Comandas */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: (components["schemas"]["KitchenTicketPrint"] & {
+                            /** Format: date-time */
+                            fireAt: string | null;
+                            /** Format: date-time */
+                            firedAt: string | null;
+                            /** Format: date-time */
+                            startedAt: string | null;
+                            /** Format: date-time */
+                            readyAt: string | null;
+                            /** Format: date-time */
+                            scheduledFor: string | null;
+                            /** Format: date-time */
+                            promisedAt: string | null;
+                        })[];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_FORBIDDEN · STORE_INACTIVE · DEVICE_NOT_KDS */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "kitchenTickets.start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description La comanda */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ticket: {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            orderId: string;
+                            type: string;
+                            status: string;
+                            sequence: number;
+                            reason: string | null;
+                            /** Format: date-time */
+                            fireAt: string | null;
+                            /** Format: date-time */
+                            firedAt: string | null;
+                            /** Format: date-time */
+                            createdAt: string;
+                        };
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description KITCHEN_TICKET_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description KITCHEN_TICKET_NOT_FIRED · INVALID_STATE_TRANSITION */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "kitchenTickets.deliver": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description La comanda */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ticket: {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            orderId: string;
+                            type: string;
+                            status: string;
+                            sequence: number;
+                            reason: string | null;
+                            /** Format: date-time */
+                            fireAt: string | null;
+                            /** Format: date-time */
+                            firedAt: string | null;
+                            /** Format: date-time */
+                            createdAt: string;
+                        };
+                        orderClosed: boolean;
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description KITCHEN_TICKET_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVALID_STATE_TRANSITION */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "kitchenTickets.acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description La comanda */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ticket: {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            orderId: string;
+                            type: string;
+                            status: string;
+                            sequence: number;
+                            reason: string | null;
+                            /** Format: date-time */
+                            fireAt: string | null;
+                            /** Format: date-time */
+                            firedAt: string | null;
+                            /** Format: date-time */
+                            createdAt: string;
+                        };
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description KITCHEN_TICKET_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description KITCHEN_TICKET_NOT_VOID · INVALID_STATE_TRANSITION */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     "publicOrders.track": {
         parameters: {
             query: {
@@ -9654,6 +13894,67 @@ export interface operations {
             };
             /** @description RATE_LIMITED */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "publicOrders.trackEvents": {
+        parameters: {
+            query: {
+                /** @description Token firmado `track:` (ADR-011). */
+                token: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description El stream */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description ORDER_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description RATE_LIMITED · STREAM_LIMIT_REACHED (5 por pedido) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description REALTIME_UNAVAILABLE */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9737,6 +14038,725 @@ export interface operations {
             };
         };
     };
+    "deliveries.correct": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UpdateDeliveryRequest"];
+            };
+        };
+        responses: {
+            /** @description Cuenta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderDetail"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_FORBIDDEN · STORE_INACTIVE */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DELIVERY_NOT_FOUND · NEIGHBORHOOD_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DELIVERY_NOT_EDITABLE (ya aceptado) · NEIGHBORHOOD_NOT_COVERED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "deliveries.request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RequestCourierRequest"];
+            };
+        };
+        responses: {
+            /** @description Mensaje */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourierRequestResult"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_FORBIDDEN · STORE_INACTIVE */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DELIVERY_NOT_FOUND · DELIVERY_CONTACT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVALID_STATE_TRANSITION (cuenta sin aceptar o ya despachada) · ORDER_HAS_PENDING_PAYMENTS · DELIVERY_CONTACT_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "deliveries.dispatch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DispatchDeliveryRequest"];
+            };
+        };
+        responses: {
+            /** @description Cuenta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderDetail"];
+                };
+            };
+            /** @description VALIDATION_ERROR · IDEMPOTENCY_KEY_REQUIRED */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_FORBIDDEN · STORE_INACTIVE */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DELIVERY_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVALID_STATE_TRANSITION (sin pedir domiciliario o ya despachada) · ORDER_HAS_PENDING_PAYMENTS · CASH_SHIFT_NOT_OPEN · PAYMENT_METHOD_NOT_ALLOWED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "deliveries.board": {
+        parameters: {
+            query?: {
+                status?: "pending" | "requested" | "picked_up";
+            };
+            header?: never;
+            path: {
+                storeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Entregas */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["DeliveryBoardEntry"][];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_FORBIDDEN · STORE_INACTIVE */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "deliveries.deliver": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cuenta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderDetail"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_FORBIDDEN · STORE_INACTIVE */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DELIVERY_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DELIVERY_NOT_DISPATCHED · INVALID_STATE_TRANSITION (fallida) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "deliveries.fail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["FailDeliveryRequest"];
+            };
+        };
+        responses: {
+            /** @description Cuenta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderDetail"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_FORBIDDEN · STORE_INACTIVE */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DELIVERY_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVALID_STATE_TRANSITION (no va en camino) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "publicDeliveries.view": {
+        parameters: {
+            query: {
+                /** @description Token firmado `deliver:` (ADR-011): va en el link del mensaje. */
+                token: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Entrega */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourierDeliveryView"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DELIVERY_TOKEN_INVALID */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DELIVERY_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "publicDeliveries.deliver": {
+        parameters: {
+            query: {
+                /** @description Token firmado `deliver:` (ADR-011): va en el link del mensaje. */
+                token: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Entrega */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourierDeliveryView"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DELIVERY_TOKEN_INVALID */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DELIVERY_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DELIVERY_NOT_DISPATCHED · INVALID_STATE_TRANSITION (fallida) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "orders.reviewQueue": {
+        parameters: {
+            query?: {
+                /** @description nextCursor de la página anterior */
+                cursor?: string;
+                limit?: number;
+                /** @description `true`: lo ya revisado. Por defecto, lo pendiente. */
+                resolved?: "true" | "false";
+            };
+            header?: never;
+            path: {
+                storeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Página */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ReviewQueueItem"][];
+                        /** @description null = no hay más páginas */
+                        nextCursor: string | null;
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_FORBIDDEN · STORE_INACTIVE (encargado+) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "orders.resolveReview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResolveReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Revisada */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewQueueItem"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_FORBIDDEN (encargado+) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description ORDER_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description ORDER_NOT_FLAGGED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     "users.list": {
         parameters: {
             query?: {
@@ -9744,7 +14764,7 @@ export interface operations {
                 cursor?: string;
                 limit?: number;
                 storeId?: string;
-                role?: "admin" | "manager" | "cashier";
+                role?: "admin" | "manager" | "cashier" | "plant";
                 isActive?: "true" | "false";
             };
             header?: never;
@@ -10847,6 +15867,950 @@ export interface operations {
             };
         };
     };
+    "deliveryContacts.list": {
+        parameters: {
+            query?: {
+                isActive?: "true" | "false";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Contactos */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["DeliveryContact"][];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "deliveryContacts.create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CreateDeliveryContactRequest"];
+            };
+        };
+        responses: {
+            /** @description Creado */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryContact"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN · STORE_FORBIDDEN (solo admin) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "deliveryContacts.update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UpdateDeliveryContactRequest"];
+            };
+        };
+        responses: {
+            /** @description Actualizado */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryContact"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN · STORE_FORBIDDEN (solo admin) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DELIVERY_CONTACT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DELIVERY_CONTACT_IS_DEFAULT (con storeIds: las sedes donde es predeterminado) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "deliveryContacts.setDefault": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                storeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SetDefaultDeliveryContactRequest"];
+            };
+        };
+        responses: {
+            /** @description Contactos de la organización tras el cambio */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["DeliveryContact"][];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN · STORE_FORBIDDEN (solo admin) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_NOT_FOUND · DELIVERY_CONTACT_NOT_FOUND (inexistente, inactivo o ajeno) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "publicDelivery.searchNeighborhoods": {
+        parameters: {
+            query: {
+                /** @description 3 letras o más; contiene, sin tildes ni mayúsculas, en el nombre o un alias. */
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Barrios */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["NeighborhoodSearchResult"][];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR (menos de 3 letras) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description RATE_LIMITED (respeta Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "publicDelivery.quote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DeliveryQuoteRequest"];
+            };
+        };
+        responses: {
+            /** @description Cotización */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryQuote"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description NEIGHBORHOOD_NOT_FOUND (inexistente o inactivo) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description RATE_LIMITED (respeta Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "publicDelivery.manualQuote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                storeSlug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ManualDeliveryQuoteRequest"];
+            };
+        };
+        responses: {
+            /** @description Link */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManualDeliveryQuote"];
+                };
+            };
+            /** @description VALIDATION_ERROR (también si ningún producto es de la carta) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_WHATSAPP_UNAVAILABLE (la sede no tiene un celular válido) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description RATE_LIMITED (respeta Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "deliveryZones.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                storeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Zonas */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["DeliveryZone"][];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN · STORE_FORBIDDEN (solo admin) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "deliveryZones.create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                storeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CreateDeliveryZoneRequest"];
+            };
+        };
+        responses: {
+            /** @description Creada (sin barrios) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryZone"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN · STORE_FORBIDDEN (solo admin) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DELIVERY_ZONE_NAME_TAKEN */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "deliveryZones.update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UpdateDeliveryZoneRequest"];
+            };
+        };
+        responses: {
+            /** @description Actualizada */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryZone"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN · STORE_FORBIDDEN (solo admin) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DELIVERY_ZONE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DELIVERY_ZONE_NAME_TAKEN */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "deliveryZones.setNeighborhoods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SetZoneNeighborhoodsRequest"];
+            };
+        };
+        responses: {
+            /** @description Zona con sus barrios nuevos */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryZone"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN · STORE_FORBIDDEN (solo admin) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DELIVERY_ZONE_NOT_FOUND · NEIGHBORHOOD_NOT_FOUND (inexistente, inactivo o ajeno) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description NEIGHBORHOOD_ALREADY_IN_ZONE, con conflicts: [{ neighborhoodId, name, zoneId, zoneName }] */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "neighborhoods.list": {
+        parameters: {
+            query?: {
+                city?: string;
+                /** @description Contiene, sin tildes ni mayúsculas, en el nombre o un alias. */
+                q?: string;
+                isActive?: "true" | "false";
+                storeId?: string;
+                /** @description Con storeId: solo los barrios sin zona en esa sede. */
+                unassigned?: "true" | "false";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Barrios */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Neighborhood"][];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN (solo admin) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "neighborhoods.create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CreateNeighborhoodRequest"];
+            };
+        };
+        responses: {
+            /** @description Creado */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Neighborhood"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN (solo admin) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description NEIGHBORHOOD_NAME_TAKEN (el nombre o un alias ya es de otro barrio de la ciudad, sin importar tildes ni mayúsculas) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "neighborhoods.update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UpdateNeighborhoodRequest"];
+            };
+        };
+        responses: {
+            /** @description Actualizado */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Neighborhood"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN (solo admin) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description NEIGHBORHOOD_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description NEIGHBORHOOD_NAME_TAKEN */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     "health.check": {
         parameters: {
             query?: never;
@@ -10867,6 +16831,789 @@ export interface operations {
             };
             /** @description La base de datos no responde (code: DATABASE_UNAVAILABLE) */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "tables.list": {
+        parameters: {
+            query?: {
+                includeInactive?: "true" | "false";
+            };
+            header?: never;
+            path: {
+                storeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Mesas */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Table"][];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "tables.create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                storeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CreateTableRequest"];
+            };
+        };
+        responses: {
+            /** @description La mesa */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Table"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTHORIZATION_REQUIRED, AUTHORIZATION_INVALID */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description TABLE_NAME_TAKEN */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "tables.update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UpdateTableRequest"];
+            };
+        };
+        responses: {
+            /** @description La mesa */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Table"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTHORIZATION_REQUIRED, AUTHORIZATION_INVALID */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description TABLE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description TABLE_NAME_TAKEN, TABLE_HAS_OPEN_ORDER */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "tables.reorder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                storeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ReorderTablesRequest"];
+            };
+        };
+        responses: {
+            /** @description Las mesas activas en el orden nuevo */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Table"][];
+                };
+            };
+            /** @description TABLE_ORDER_MISMATCH: la lista no es la de las mesas activas */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTHORIZATION_REQUIRED, AUTHORIZATION_INVALID */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "tables.floor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                storeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description El salón */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Floor"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "tables.listTags": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description El cajero: `totp <userId> <code>` o `nfc <cardUid>`. El encargado no lo manda. */
+                "manager-authorization"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tags, activos e inactivos */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TableTag"][];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTHORIZATION_REQUIRED, AUTHORIZATION_INVALID */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description TABLE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "tables.createTag": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CreateTableTagRequest"];
+            };
+        };
+        responses: {
+            /** @description El tag */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TableTag"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTHORIZATION_REQUIRED, AUTHORIZATION_INVALID */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description TABLE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description TABLE_INACTIVE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "tables.deactivateTag": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DeactivateTableTagRequest"];
+            };
+        };
+        responses: {
+            /** @description El tag, inactivo */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TableTag"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTHORIZATION_REQUIRED, AUTHORIZATION_INVALID */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description TABLE_TAG_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "publicTables.order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TableOrderRequest"];
+            };
+        };
+        responses: {
+            /** @description El pedido */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TableOrderCreated"];
+                };
+            };
+            /** @description VALIDATION_ERROR · IDEMPOTENCY_KEY_REQUIRED · PAYMENT_PROOF_* · ORDER_ITEM_* */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description TABLE_TAG_INVALID */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description TABLE_HAS_PENDING_ORDER · TABLE_REQUEST_COUPON_NOT_ALLOWED · STORE_NOT_ACCEPTING_ORDERS · ORDER_TOTAL_CHANGED · PAYMENT_METHOD_NOT_ALLOWED · COUPON_* · IDEMPOTENCY_IN_PROGRESS */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description IDEMPOTENCY_KEY_REUSED */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description RATE_LIMITED · TABLE_TOO_MANY_PENDING */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "publicTables.account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description La cuenta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TableAccount"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description TABLE_TAG_INVALID · TABLE_NO_OPEN_ACCOUNT */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "publicTables.submitProof": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TableProofRequest"];
+            };
+        };
+        responses: {
+            /** @description La cuenta con el comprobante por verificar */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TableAccount"];
+                };
+            };
+            /** @description VALIDATION_ERROR · IDEMPOTENCY_KEY_REQUIRED · PAYMENT_PROOF_REQUIRED */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description TABLE_TAG_INVALID · TABLE_NO_OPEN_ACCOUNT */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYMENT_EXCEEDS_BALANCE (con `balance`) · PAYMENT_METHOD_NOT_ALLOWED · IDEMPOTENCY_IN_PROGRESS */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description IDEMPOTENCY_KEY_REUSED */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "publicTables.scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description La mesa, la sede y su cuenta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TableTagScan"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description TABLE_TAG_INVALID: inexistente, desactivado, o mesa o sede inactiva */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12060,6 +18807,8 @@ export interface operations {
         parameters: {
             query?: {
                 includeInactive?: "true" | "false";
+                /** @description Sede donde se compra: agrega saldo y mínimo en el destino de cada ítem. */
+                storeId?: string;
             };
             header?: never;
             path: {
@@ -12844,8 +19593,16 @@ export interface operations {
                         closingToken: string;
                         /** Format: date-time */
                         expiresAt: string;
-                        /** @description [] hasta el 3.9. */
-                        devicesWithPendingSync: string[];
+                        /** @description POS de la sede con operaciones sin sincronizar, o vistos durante el turno y sin contacto hace más de 3 min. Solo avisa: no frena el arqueo (sync-protocol §7). */
+                        devicesWithPendingSync: {
+                            /** Format: uuid */
+                            deviceId: string;
+                            name: string;
+                            numberPrefix: string | null;
+                            pendingOps: number;
+                            /** Format: date-time */
+                            lastSeenAt: string | null;
+                        }[];
                     };
                 };
             };
@@ -13364,6 +20121,8 @@ export interface operations {
                             tipAmount: number;
                             excessAmount: number;
                             reference: string | null;
+                            /** @description Llegó por sync con el turno ya cerrado (ajuste posterior). */
+                            recordedAfterShiftClose: boolean;
                             /** Format: date-time */
                             createdAt: string;
                         }[];
@@ -17002,6 +23761,104 @@ export interface operations {
             };
         };
     };
+    "organization.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description La organización */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Organization"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "organization.update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UpdateOrganizationRequest"];
+            };
+        };
+        responses: {
+            /** @description Actualizada */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Organization"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     "stores.list": {
         parameters: {
             query?: {
@@ -18643,7 +25500,7 @@ export interface operations {
                 /** @description nextCursor de la página anterior */
                 cursor?: string;
                 limit?: number;
-                type?: "item_void" | "order_cancel" | "manual_discount" | "manual_discount_remove" | "refund" | "payment_method_change" | "payment_verify_adjusted" | "movement_void" | "external_expense_void" | "waste_void" | "float_adjustment" | "cash_difference";
+                type?: "item_void" | "order_cancel" | "manual_discount" | "manual_discount_remove" | "refund" | "payment_method_change" | "payment_verify_adjusted" | "movement_void" | "external_expense_void" | "waste_void" | "float_adjustment" | "cash_difference" | "late_payment";
                 /** @description Quién autorizó (encargado o admin) */
                 authorizedBy?: string;
                 /** @description Quién hizo la acción */
@@ -18686,6 +25543,399 @@ export interface operations {
                 };
             };
             /** @description FORBIDDEN (solo administradores) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "reports.inventoryStock": {
+        parameters: {
+            query?: {
+                /** @description Al cierre de esa jornada (YYYY-MM-DD); sin ella, el saldo actual */
+                asOf?: string;
+                /** @description Obligatorio para el encargado; sin él, el admin consolida su organización */
+                storeId?: string;
+                itemType?: "supply" | "preparation";
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reporte */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryStockReport"];
+                    "text/csv": string;
+                };
+            };
+            /** @description VALIDATION_ERROR · REPORT_RANGE_INVALID · REPORT_RANGE_TOO_LARGE · REPORT_GROUP_BY_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_FORBIDDEN (el cajero no tiene reportes; el encargado, solo su sede) · STORE_INACTIVE (el encargado no consulta una sede desactivada) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "reports.inventoryMovements": {
+        parameters: {
+            query?: {
+                /** @description Primera jornada (YYYY-MM-DD), inclusive */
+                from?: string;
+                /** @description Última jornada, inclusive (máx. 366 días) */
+                to?: string;
+                /** @description Obligatorio para el encargado; sin él, el admin consolida su organización */
+                storeId?: string;
+                format?: "csv";
+                locationId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CSV */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description VALIDATION_ERROR · REPORT_RANGE_INVALID · REPORT_RANGE_TOO_LARGE · REPORT_GROUP_BY_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_FORBIDDEN (el cajero no tiene reportes; el encargado, solo su sede) · STORE_INACTIVE (el encargado no consulta una sede desactivada) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "reports.inventoryCountDifferences": {
+        parameters: {
+            query?: {
+                /** @description Primera jornada (YYYY-MM-DD), inclusive */
+                from?: string;
+                /** @description Última jornada, inclusive (máx. 366 días) */
+                to?: string;
+                /** @description Obligatorio para el encargado; sin él, el admin consolida su organización */
+                storeId?: string;
+                format?: "json" | "csv";
+                /** @description item · count */
+                groupBy?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reporte */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryCountDifferencesReport"];
+                    "text/csv": string;
+                };
+            };
+            /** @description VALIDATION_ERROR · REPORT_RANGE_INVALID · REPORT_RANGE_TOO_LARGE · REPORT_GROUP_BY_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_FORBIDDEN (el cajero no tiene reportes; el encargado, solo su sede) · STORE_INACTIVE (el encargado no consulta una sede desactivada) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "reports.inventoryLosses": {
+        parameters: {
+            query?: {
+                /** @description Primera jornada (YYYY-MM-DD), inclusive */
+                from?: string;
+                /** @description Última jornada, inclusive (máx. 366 días) */
+                to?: string;
+                /** @description Obligatorio para el encargado; sin él, el admin consolida su organización */
+                storeId?: string;
+                format?: "json" | "csv";
+                /** @description item · cause · reason · businessDate · location */
+                groupBy?: string;
+                /** @description waste: merma registrada · transfer: faltante de traslado · cancellation: se preparó y se canceló */
+                cause?: "waste" | "transfer" | "cancellation";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reporte */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryLossesReport"];
+                    "text/csv": string;
+                };
+            };
+            /** @description VALIDATION_ERROR · REPORT_RANGE_INVALID · REPORT_RANGE_TOO_LARGE · REPORT_GROUP_BY_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_FORBIDDEN (el cajero no tiene reportes; el encargado, solo su sede) · STORE_INACTIVE (el encargado no consulta una sede desactivada) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "reports.inventoryProductCosts": {
+        parameters: {
+            query: {
+                /** @description La sede: los precios y los costos son de ella */
+                storeId: string;
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reporte */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryProductCostsReport"];
+                    "text/csv": string;
+                };
+            };
+            /** @description VALIDATION_ERROR · REPORT_RANGE_INVALID · REPORT_RANGE_TOO_LARGE · REPORT_GROUP_BY_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_FORBIDDEN (el cajero no tiene reportes; el encargado, solo su sede) · STORE_INACTIVE (el encargado no consulta una sede desactivada) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "reports.inventoryMargins": {
+        parameters: {
+            query?: {
+                /** @description Primera jornada (YYYY-MM-DD), inclusive */
+                from?: string;
+                /** @description Última jornada, inclusive (máx. 366 días) */
+                to?: string;
+                /** @description Obligatorio para el encargado; sin él, el admin consolida su organización */
+                storeId?: string;
+                format?: "json" | "csv";
+                /** @description product · category · subcategory · channel · store */
+                groupBy?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reporte */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryMarginsReport"];
+                    "text/csv": string;
+                };
+            };
+            /** @description VALIDATION_ERROR · REPORT_RANGE_INVALID · REPORT_RANGE_TOO_LARGE · REPORT_GROUP_BY_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_FORBIDDEN (el cajero no tiene reportes; el encargado, solo su sede) · STORE_INACTIVE (el encargado no consulta una sede desactivada) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -19181,6 +26431,3082 @@ export interface operations {
             };
             /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.listLocations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ubicaciones */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryLocation"][];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.createLocation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CreateInventoryLocationRequest"];
+            };
+        };
+        responses: {
+            /** @description Creada */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryLocation"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVENTORY_LOCATION_EXISTS */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.updateLocation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                locationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UpdateInventoryLocationRequest"];
+            };
+        };
+        responses: {
+            /** @description Actualizada */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryLocation"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVENTORY_LOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVENTORY_LOCATION_EXISTS */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.listBalances": {
+        parameters: {
+            query?: {
+                itemType?: "supply" | "preparation";
+                /** @description `true` = «por reponer»: activos bajo su mínimo o negativos (estos primero). */
+                lowStock?: "true" | "false";
+                /** @description `true` = solo los activos sin mínimo. */
+                withoutMinimum?: "true" | "false";
+            };
+            header?: never;
+            path: {
+                locationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Saldos */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["InventoryBalance"][];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_INACTIVE */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVENTORY_LOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.listMovements": {
+        parameters: {
+            query?: {
+                /** @description nextCursor de la página anterior */
+                cursor?: string;
+                limit?: number;
+                supplyId?: string;
+                preparationId?: string;
+                kind?: "opening" | "purchase" | "sale" | "sale_return" | "waste" | "production_in" | "production_out" | "portioning_in" | "portioning_out" | "transfer_out" | "transfer_in" | "transfer_loss" | "count_adjustment";
+                from?: string;
+                to?: string;
+            };
+            header?: never;
+            path: {
+                locationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Movimientos */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["InventoryMovement"][];
+                        /** @description null = no hay más páginas */
+                        nextCursor: string | null;
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_INACTIVE */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVENTORY_LOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.listStockCounts": {
+        parameters: {
+            query?: {
+                /** @description nextCursor de la página anterior */
+                cursor?: string;
+                limit?: number;
+                /** @description `submitted` = la cola por aprobar. */
+                status?: "open" | "submitted" | "approved" | "rejected" | "voided";
+                kind?: "opening" | "regular";
+            };
+            header?: never;
+            path: {
+                locationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Página */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["StockCountSummary"][];
+                        /** @description null = no hay más páginas */
+                        nextCursor: string | null;
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVENTORY_LOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.createStockCount": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                locationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CreateStockCountRequest"];
+            };
+        };
+        responses: {
+            /** @description Abierto */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockCount"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_INACTIVE */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVENTORY_LOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STOCK_COUNT_OPENING_EXISTS · INVENTORY_LOCATION_NOT_STARTED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.getStockCount": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description El conteo */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockCount"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STOCK_COUNT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.setStockCountLines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SetStockCountLinesRequest"];
+            };
+        };
+        responses: {
+            /** @description El conteo */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockCount"];
+                };
+            };
+            /** @description VALIDATION_ERROR · STOCK_COUNT_COST_REQUIRED · STOCK_COUNT_COST_NOT_ALLOWED · STOCK_COUNT_DUPLICATE_ITEM · INVENTORY_ITEM_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STOCK_COUNT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVALID_STATE_TRANSITION · STOCK_COUNT_ITEM_IN_PROGRESS */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.submitStockCount": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description El conteo */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockCount"];
+                };
+            };
+            /** @description STOCK_COUNT_EMPTY */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STOCK_COUNT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVALID_STATE_TRANSITION */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.approveStockCount": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ApproveStockCountRequest"];
+            };
+        };
+        responses: {
+            /** @description El conteo */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockCount"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STOCK_COUNT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVALID_STATE_TRANSITION */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.rejectStockCount": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RejectStockCountRequest"];
+            };
+        };
+        responses: {
+            /** @description El conteo */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockCount"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STOCK_COUNT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVALID_STATE_TRANSITION */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.discardStockCount": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["VoidStockCountRequest"];
+            };
+        };
+        responses: {
+            /** @description El conteo */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockCount"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STOCK_COUNT_NOT_OWNER */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STOCK_COUNT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVALID_STATE_TRANSITION */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.voidStockCount": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["VoidStockCountRequest"];
+            };
+        };
+        responses: {
+            /** @description El conteo */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockCount"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STOCK_COUNT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVALID_STATE_TRANSITION · STOCK_COUNT_OPENING_NOT_VOIDABLE · STOCK_COUNT_SUPERSEDED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.setItemSettings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                locationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SetInventoryItemSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description La configuración del artículo */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryItemSettings"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVENTORY_ITEM_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_INACTIVE */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVENTORY_LOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.getCountSheet": {
+        parameters: {
+            query?: {
+                itemType?: "supply" | "preparation";
+                /** @description `true` = solo los de conteo diario. */
+                daily?: "true" | "false";
+            };
+            header?: never;
+            path: {
+                locationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description La planilla */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CountSheet"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVENTORY_LOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.getDailyCount": {
+        parameters: {
+            query?: {
+                /** @description Por defecto, la jornada actual. */
+                businessDate?: string;
+            };
+            header?: never;
+            path: {
+                locationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Estado del conteo diario */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DailyCountStatus"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVENTORY_LOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.getProductRecipe": {
+        parameters: {
+            query?: {
+                /** @description Con ella, cada línea trae su costo al promedio de esa ubicación (encargado+). */
+                locationId?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description La receta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Recipe"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PRODUCT_NOT_FOUND · MODIFIER_OPTION_NOT_FOUND · INVENTORY_LOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description RECIPE_NOT_ALLOWED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.setProductRecipe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SetRecipeRequest"];
+            };
+        };
+        responses: {
+            /** @description La receta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Recipe"];
+                };
+            };
+            /** @description VALIDATION_ERROR · RECIPE_DUPLICATE_LINE · INVENTORY_ITEM_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PRODUCT_NOT_FOUND · MODIFIER_OPTION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description RECIPE_NOT_ALLOWED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.deleteProductRecipe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Quitada (o no había) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PRODUCT_NOT_FOUND · MODIFIER_OPTION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description RECIPE_NOT_ALLOWED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.getOptionRecipe": {
+        parameters: {
+            query?: {
+                /** @description Con ella, cada línea trae su costo al promedio de esa ubicación (encargado+). */
+                locationId?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description La receta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Recipe"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PRODUCT_NOT_FOUND · MODIFIER_OPTION_NOT_FOUND · INVENTORY_LOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description RECIPE_NOT_ALLOWED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.setOptionRecipe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SetRecipeRequest"];
+            };
+        };
+        responses: {
+            /** @description La receta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Recipe"];
+                };
+            };
+            /** @description VALIDATION_ERROR · RECIPE_DUPLICATE_LINE · INVENTORY_ITEM_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PRODUCT_NOT_FOUND · MODIFIER_OPTION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description RECIPE_NOT_ALLOWED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.deleteOptionRecipe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Quitada (o no había) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PRODUCT_NOT_FOUND · MODIFIER_OPTION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description RECIPE_NOT_ALLOWED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.getShoppingList": {
+        parameters: {
+            query?: {
+                /** @description Solo las ubicaciones de esa sede. */
+                storeId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description La lista */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShoppingList"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.listMissingRecipes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Lo que falta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MissingRecipes"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.getFormula": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description La fórmula */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreparationFormula"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PREPARATION_NOT_FOUND · FORMULA_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.setFormula": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SetFormulaRequest"];
+            };
+        };
+        responses: {
+            /** @description La fórmula */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreparationFormula"];
+                };
+            };
+            /** @description VALIDATION_ERROR · FORMULA_SELF_REFERENCE · RECIPE_DUPLICATE_LINE · INVENTORY_ITEM_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PREPARATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.deleteFormula": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Quitada (o no había) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PREPARATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.listProductions": {
+        parameters: {
+            query?: {
+                /** @description nextCursor de la página anterior */
+                cursor?: string;
+                limit?: number;
+                /** @description Por defecto, hoy. */
+                from?: string;
+                /** @description Por defecto, hoy. */
+                to?: string;
+                includeVoided?: "true" | "false";
+            };
+            header?: never;
+            path: {
+                locationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Página */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ProductionRecord"][];
+                        /** @description null = no hay más páginas */
+                        nextCursor: string | null;
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVENTORY_LOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.registerProduction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                locationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RegisterProductionRequest"];
+            };
+        };
+        responses: {
+            /** @description Registrada */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductionRecord"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVENTORY_LINES_INVALID · INVENTORY_ITEM_INVALID · INVENTORY_DATE_OUT_OF_RANGE */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVENTORY_LOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVENTORY_LOCATION_NOT_PLANT · INVENTORY_LOCATION_NOT_STARTED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.listPortionings": {
+        parameters: {
+            query?: {
+                /** @description nextCursor de la página anterior */
+                cursor?: string;
+                limit?: number;
+                /** @description Por defecto, hoy. */
+                from?: string;
+                /** @description Por defecto, hoy. */
+                to?: string;
+                includeVoided?: "true" | "false";
+            };
+            header?: never;
+            path: {
+                locationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Página */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PortioningRecord"][];
+                        /** @description null = no hay más páginas */
+                        nextCursor: string | null;
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVENTORY_LOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.registerPortioning": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                locationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RegisterPortioningRequest"];
+            };
+        };
+        responses: {
+            /** @description Registrado */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortioningRecord"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVENTORY_LINES_INVALID · INVENTORY_ITEM_INVALID · INVENTORY_DATE_OUT_OF_RANGE */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVENTORY_LOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVENTORY_LOCATION_NOT_PLANT · INVENTORY_LOCATION_NOT_STARTED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.getProduction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description El registro */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductionRecord"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PRODUCTION_RECORD_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.voidProduction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["VoidInventoryRecordRequest"];
+            };
+        };
+        responses: {
+            /** @description Anulado */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductionRecord"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PRODUCTION_RECORD_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVENTORY_RECORD_ALREADY_VOIDED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.getPortioning": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description El registro */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortioningRecord"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PORTIONING_RECORD_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.voidPortioning": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["VoidInventoryRecordRequest"];
+            };
+        };
+        responses: {
+            /** @description Anulado */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortioningRecord"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PORTIONING_RECORD_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVENTORY_RECORD_ALREADY_VOIDED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.sendTransfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SendTransferRequest"];
+            };
+        };
+        responses: {
+            /** @description Enviado */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Transfer"];
+                };
+            };
+            /** @description VALIDATION_ERROR · TRANSFER_SAME_LOCATION · INVENTORY_LINES_INVALID · INVENTORY_ITEM_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVENTORY_LOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.listTransfers": {
+        parameters: {
+            query?: {
+                /** @description nextCursor de la página anterior */
+                cursor?: string;
+                limit?: number;
+                status?: "sent" | "received" | "voided";
+                /** @description `in` = por recibir aquí; `out` = enviados desde aquí. Sin él, los dos. */
+                direction?: "in" | "out";
+            };
+            header?: never;
+            path: {
+                locationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Página */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Transfer"][];
+                        /** @description null = no hay más páginas */
+                        nextCursor: string | null;
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVENTORY_LOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.getTransfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description El traslado */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Transfer"];
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description TRANSFER_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.receiveTransfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ReceiveTransferRequest"];
+            };
+        };
+        responses: {
+            /** @description Recibido */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Transfer"];
+                };
+            };
+            /** @description VALIDATION_ERROR · TRANSFER_LINES_INCOMPLETE · TRANSFER_RECEIVED_EXCEEDS_SENT · TRANSFER_LOSS_REASON_REQUIRED */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AUTH_PASSWORD_CHANGE_REQUIRED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description TRANSFER_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVALID_STATE_TRANSITION */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "inventory.voidTransfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["VoidInventoryRecordRequest"];
+            };
+        };
+        responses: {
+            /** @description Anulado */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Transfer"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description TRANSFER_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description INVALID_STATE_TRANSITION */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 100 KB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "realtime.storeEvents": {
+        parameters: {
+            query?: {
+                /** @description Alternativa a la cabecera `Last-Event-ID` para clientes que no pueden enviarla: el último número recibido. */
+                lastEventId?: number | null;
+            };
+            header?: never;
+            path: {
+                storeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description El stream */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description VALIDATION_ERROR · INVALID_JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description UNAUTHENTICATED · AUTH_SESSION_REVOKED · DEVICE_UNAUTHORIZED · DEVICE_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_FORBIDDEN · STORE_INACTIVE · AUTH_PASSWORD_CHANGE_REQUIRED · DEVICE_NOT_KDS (el POS abre el stream con la sesión del personal) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STORE_NOT_FOUND (también la tablet de otra sede) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description STREAM_LIMIT_REACHED (la sede ya tiene 50 streams abiertos) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description REALTIME_UNAVAILABLE (el hub no está arriba) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "sync.push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SyncPushRequest"];
+            };
+        };
+        responses: {
+            /** @description Un resultado por operación */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncPushResponse"];
+                };
+            };
+            /** @description SYNC_BATCH_TOO_LARGE · VALIDATION_ERROR (el sobre del lote) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DEVICE_UNAUTHORIZED · DEVICE_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DEVICE_NOT_POS · STORE_INACTIVE */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description PAYLOAD_TOO_LARGE (más de 1 MB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "sync.bootstrap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Foto */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncBootstrap"];
+                };
+            };
+            /** @description DEVICE_UNAUTHORIZED · DEVICE_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DEVICE_NOT_POS (tablet de cocina) · STORE_INACTIVE */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "sync.pull": {
+        parameters: {
+            query?: {
+                /** @description El `cursor` del bootstrap o el `nextCursor` del pull anterior. */
+                cursor?: number | null;
+                /** @description Operaciones que la tablet tiene sin enviar (las ve el arqueo). */
+                pendingOps?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cambios */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncPull"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DEVICE_UNAUTHORIZED · DEVICE_REVOKED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description DEVICE_NOT_POS (tablet de cocina) · STORE_INACTIVE */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

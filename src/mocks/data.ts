@@ -224,3 +224,13 @@ export function findProduct(productId: string) {
   }
   return null;
 }
+
+// ---------------- Mesas (3.6a) ----------------
+export type MockTable = { id: string; name: string; area: string | null; sort: number };
+const tableId = (n: number) => `019a0000-0000-7000-8000-0000000007${String(n).padStart(2, "0")}`;
+export const tables: MockTable[] = [
+  ...[1, 2, 3, 4].map((n) => ({ id: tableId(n), name: `Mesa ${n}`, area: "Interior", sort: n })),
+  ...[5, 6].map((n) => ({ id: tableId(n), name: `Mesa ${n}`, area: "Terraza", sort: n })),
+  { id: tableId(9), name: "Barra", area: null, sort: 9 },
+];
+export const findTable = (id: string | null | undefined) => tables.find((t) => t.id === id) ?? null;

@@ -46,7 +46,16 @@ export const toItemBody = (i: NewOrderItem): NewOrderItemBody => ({
   upsells: i.upsells ?? [],
 });
 
-export type KitchenTicket = ApiResponse<"/api/v1/orders/{id}/send", "post", 201>;
+export type CreateOrderBody = ApiBody<"/api/v1/stores/{storeId}/orders", "post">;
+export type UpdateOrderBody = ApiBody<"/api/v1/orders/{id}", "patch">;
+/** Datos de la cuenta que el POS elige antes del primer producto. */
+export type OrderHeader = Pick<CreateOrderBody, "tableId" | "referenceLabel">;
+
+export type Floor = ApiResponse<"/api/v1/stores/{storeId}/floor", "get", 200>;
+export type FloorArea = Floor["areas"][number];
+export type FloorTable = FloorArea["tables"][number];
+
+export type KitchenTicket =ApiResponse<"/api/v1/orders/{id}/send", "post", 201>;
 export type Receipt = ApiResponse<"/api/v1/orders/{id}/receipt", "get", 200>;
 
 export type PaymentResult = ApiResponse<"/api/v1/orders/{id}/payments", "post", 201>;

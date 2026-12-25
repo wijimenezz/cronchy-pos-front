@@ -9,7 +9,16 @@ import type { ItemSelection, MenuProduct, MenuSection, OrderItem } from "@/lib/a
 import { formatCOP } from "@/lib/money";
 import { cn } from "@/lib/utils";
 
-type Picks = Record<string, Record<string, number>>; // groupId → optionId → cantidad
+/**
+ * sección → optionId → cantidad. La sección es `kind:groupId`: un mismo grupo puede venir dos
+ * veces en la ficha (p. ej. «Salsa» incluida y «Salsa» adicional) y cada una se elige aparte.
+ */
+type Picks = Record<string, Record<string, number>>;
+
+export const sectionKey = (s: { kind: string; groupId: string }) => `${s.kind}:${s.groupId}`;
+
+/** La línea de la cuenta dice `mode` (`additional`); la ficha y el cuerpo dicen `kind` (`extra`). */
+const kindFromMode = (mode: string) => (mode === "additional" ? "extra" : mode);
 
 export type ProductChoice = {
   quantity: number;
@@ -24,12 +33,13 @@ const editable = (p: MenuProduct) => p.sections.filter((s) => s.kind !== "upsell
 const without = (o: Record<string, number>, key: string) =>
   Object.fromEntries(Object.entries(o).filter(([k]) => k !== key));
 
-const count = (picks: Picks, groupId: string) =>
-  Object.values(picks[groupId] ?? {}).reduce((a, n) => a + n, 0);
+const count = (picks: Picks, key: string) => Object.values(picks[key] ?? {}).reduce((a, n) => a + n, 0);
 
 function picksFromItem(item: OrderItem): Picks {
   const picks: Picks = {};
-  for (const m of item.modifiers) (picks[m.groupId] ??= {})[m.optionId] = m.quantity;
+  for (const m of item.modifiers) {
+    (picks[sectionKey({ kind: kindFromMode(m.mode), groupId: m.groupId })] ??= {})[m.optionId] = m.quantity;
+  }
   return picks;
 }
 
@@ -38,7 +48,7 @@ export function toSelections(product: MenuProduct, picks: Picks): ItemSelection[
     .map((s) => ({
       groupId: s.groupId,
       kind: s.kind as ItemSelection["kind"],
-      options: Object.entries(picks[s.groupId] ?? {})
+      options: Object.entries(picks[sectionKey(s)] ?? {})
         .filter(([, q]) => q > 0)
         .map(([optionId, quantity]) => ({ optionId, quantity })),
     }))
@@ -93,7 +103,7 @@ function SectionPicker({
           {required ? `${t.options.required} · ${total}/${section.minSelect}` : `${t.options.optional} · ${t.options.upTo(section.maxSelect)}`}
         </span>
       </header>
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
         {section.options.map((o) => {
           const q = picks[o.id] ?? 0;
           return (
@@ -114,7 +124,7 @@ function SectionPicker({
               </button>
               {section.allowsQuantity && q > 0 && (
                 <span className="absolute -top-2 -right-2 flex items-center gap-1 rounded-full border border-border bg-card p-0.5 shadow-sm">
-                  <button type="button" aria-label="Quitar uno" onClick={() => decrement(o.id)} className="flex size-6 items-center justify-center rounded-full active:bg-muted">
+                  <button type="button" aria-label="Quitar uno" onClick={() => decrement(o.id)} className="flex size-8 items-center justify-center rounded-full active:bg-muted md:size-6">
                     <Minus className="size-3.5" />
                   </button>
                   <span className="min-w-4 text-center text-xs font-semibold tabular-nums">{q}</span>
@@ -139,8 +149,11 @@ export function ProductDialog({
   onClose,
   onConfirm,
   pending,
+  defaultTakeaway = false,
 }: {
   product: MenuProduct | null;
+  /** Modo de la cuenta para un producto nuevo (BR-ORDER-015). */
+  defaultTakeaway?: boolean;
   /** Si viene, se edita esa línea en vez de agregar una nueva. */
   item?: OrderItem | null;
   onClose: () => void;
@@ -151,10 +164,10 @@ export function ProductDialog({
   const [picks, setPicks] = useState<Picks>(() => (item ? picksFromItem(item) : {}));
   const [quantity, setQuantity] = useState(item?.quantity ?? 1);
   const [notes, setNotes] = useState(item?.notes ?? "");
-  const [isTakeaway, setTakeaway] = useState(item?.isTakeaway ?? false);
+  const [isTakeaway, setTakeaway] = useState(item?.isTakeaway ?? defaultTakeaway);
 
   const sections = useMemo(() => (product ? editable(product) : []), [product]);
-  const incomplete = sections.some((s) => count(picks, s.groupId) < s.minSelect);
+  const incomplete = sections.some((s) => count(picks, sectionKey(s)) < s.minSelect);
 
   if (!product) return null;
 
@@ -169,7 +182,7 @@ export function ProductDialog({
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="flex max-h-[90dvh] flex-col gap-0 p-0 sm:max-w-3xl">
-        <DialogHeader className="border-b border-border p-5">
+        <DialogHeader className="border-b border-border p-4 pr-12 text-left md:p-5">
           <DialogTitle className="text-xl">{product.name}</DialogTitle>
           <DialogDescription className="tabular-nums">
             {formatCOP(product.price)}
@@ -177,17 +190,17 @@ export function ProductDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-5">
+        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4 md:p-5">
           {sections.map((s) => (
             <SectionPicker
-              key={s.groupId}
+              key={sectionKey(s)}
               section={s}
-              picks={picks[s.groupId] ?? {}}
-              onChange={(next) => setPicks((p) => ({ ...p, [s.groupId]: next }))}
+              picks={picks[sectionKey(s)] ?? {}}
+              onChange={(next) => setPicks((p) => ({ ...p, [sectionKey(s)]: next }))}
             />
           ))}
 
-          <section className="grid grid-cols-[1fr_auto] items-end gap-4">
+          <section className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[1fr_auto] sm:gap-4">
             <label className="space-y-2">
               <span className="text-sm font-semibold">{t.sale.notes}</span>
               <input
@@ -211,7 +224,7 @@ export function ProductDialog({
           </section>
         </div>
 
-        <DialogFooter className="m-0 flex-row items-center justify-between border-t border-border bg-muted/40 p-4 sm:justify-between">
+        <DialogFooter className="m-0 flex-row items-center justify-between gap-3 border-t border-border bg-muted/40 p-3 sm:justify-between md:p-4">
           <div className="flex items-center gap-1 rounded-lg border border-border bg-card p-1">
             <Button variant="ghost" size="icon-lg" aria-label="Menos" onClick={() => setQuantity((q) => Math.max(1, q - 1))}>
               <Minus />
@@ -222,7 +235,7 @@ export function ProductDialog({
             </Button>
           </div>
           <Button
-            className="h-12 min-w-56 text-base"
+            className="h-auto min-h-12 flex-1 text-base whitespace-normal md:min-w-56 md:flex-none"
             variant={incomplete ? "outline" : "default"}
             disabled={pending}
             onClick={confirm}

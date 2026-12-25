@@ -11,10 +11,12 @@ import {
   MOCK_TOTP,
   STORE_ID,
   findProduct,
+  findTable,
   menu,
   paymentMethods,
   staff,
   store,
+  tables,
 } from "./data";
 
 const BASE = `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000"}/api/v1`;
@@ -121,18 +123,20 @@ function recompute(order: Order): Order {
   return order;
 }
 
-function newOrder(items: NewOrderItem[], id?: string, referenceLabel?: string | null): Order {
+type NewOrderHeader = { channel?: string; tableId?: string | null; referenceLabel?: string | null };
+
+function newOrder(items: NewOrderItem[], id?: string, header: NewOrderHeader = {}): Order {
   orderSeq += 1;
   const order = {
     id: id ?? uuid(),
     storeId: STORE_ID,
-    channel: "counter",
+    channel: header.channel ?? (header.tableId ? "table" : "counter"),
     source: "pos",
     status: "open",
     displayNumber: `T1-${String(orderSeq).padStart(3, "0")}`,
     businessDate: today(),
-    tableId: null,
-    referenceLabel: referenceLabel ?? null,
+    tableId: header.tableId ?? null,
+    referenceLabel: header.referenceLabel ?? null,
     externalRef: null,
     customerName: null,
     customerPhone: null,
@@ -172,27 +176,32 @@ function buildTicket(order: Order, items: OrderItem[], type: "normal" | "void", 
     orderId: order.id,
     displayNumber: order.displayNumber,
     channel: order.channel,
-    tableName: null,
+    tableName: findTable(order.tableId)?.name ?? null,
     referenceLabel: order.referenceLabel,
+    neighborhoodName: null,
+    payment: null,
     externalRef: null,
     customerName: order.customerName,
     notes: order.notes,
     sentAt: now(),
     totalUnits: items.reduce((a, i) => a + (qty ?? i.quantity), 0),
-    sections: [
-      {
-        label: items.some((i) => i.isTakeaway) ? "PARA LLEVAR" : null,
-        items: items.map((i) => ({
-          itemId: i.id,
-          quantity: qty ?? i.quantity,
-          productName: i.productName,
-          modifiers: i.modifiers.map((m) => ({ groupName: m.groupName, optionName: m.optionName, mode: m.mode, quantity: m.quantity })),
-          comboComponents: [],
-          notes: i.notes,
-          upsellOf: null,
-        })),
-      },
-    ],
+    // BR-ORDER-015: en mostrador y mesa, EN MESA arriba y PARA LLEVAR abajo, sin bloques vacíos.
+    sections: (["EN MESA", "PARA LLEVAR"] as const)
+      .map((label) => ({
+        label,
+        items: items
+          .filter((i) => i.isTakeaway === (label === "PARA LLEVAR"))
+          .map((i) => ({
+            itemId: i.id,
+            quantity: qty ?? i.quantity,
+            productName: i.productName,
+            modifiers: i.modifiers.map((m) => ({ groupName: m.groupName, optionName: m.optionName, mode: m.mode, quantity: m.quantity })),
+            comboComponents: [],
+            notes: i.notes,
+            upsellOf: null,
+          })),
+      }))
+      .filter((section) => section.items.length > 0),
   } as KitchenTicket;
   order.kitchenTickets.push({ id: ticket.ticketId, sequence, type, status: "sent", fireAt: null, firedAt: null, createdAt: ticket.sentAt } as Order["kitchenTickets"][number]);
   tickets.set(ticket.ticketId, ticket);
@@ -224,14 +233,15 @@ function seedOrders() {
         selections: clasico.sections.slice(0, 3).map((s) => ({ groupId: s.groupId, kind: "included", options: [{ optionId: s.options[0].id, quantity: 1 }] })),
       },
       { productId: byName("Tinto").id, quantity: 1 },
+      { productId: byName("Tinto").id, quantity: 1, isTakeaway: true },
     ],
     undefined,
-    "Mesa de la ventana",
+    { tableId: tables[1].id, referenceLabel: "Familia Gómez" },
   );
   a.createdAt = new Date(Date.now() - 23 * 60000).toISOString();
   buildTicket(a, a.items, "normal", null);
   a.items.forEach((i) => Object.assign(i, { status: "sent", sentAt: a.createdAt, kitchenTicketSequence: 1 }));
-  const b = newOrder([{ productId: byName("Cronchy Amigos").id, quantity: 1 }], undefined, "Felipe");
+  const b = newOrder([{ productId: byName("Cronchy Amigos").id, quantity: 1, isTakeaway: true }], undefined, { referenceLabel: "Felipe" });
   b.createdAt = new Date(Date.now() - 6 * 60000).toISOString();
 }
 
@@ -240,6 +250,46 @@ function toSummary(o: Order) {
   const summary: Record<string, unknown> = { ...o, staleFromBusinessDate: null };
   for (const k of ["items", "discounts", "kitchenTickets", "statusHistory", "payments", "paid", "balance"]) delete summary[k];
   return summary;
+}
+
+/** La cuenta abierta de cada mesa. */
+function openOrderOfTable(tableId: string, except?: string) {
+  return [...orders.values()].find((o) => o.tableId === tableId && o.status === "open" && o.id !== except) ?? null;
+}
+
+function floor() {
+  const byArea = new Map<string | null, unknown[]>();
+  for (const table of [...tables].sort((a, b) => a.sort - b.sort)) {
+    const order = openOrderOfTable(table.id);
+    const list = byArea.get(table.area) ?? [];
+    list.push({
+      id: table.id,
+      name: table.name,
+      status: order ? "occupied" : "free",
+      order: order
+        ? {
+            id: order.id,
+            status: order.status,
+            displayNumber: order.displayNumber,
+            openMinutes: Math.max(0, Math.floor((Date.now() - Date.parse(order.createdAt)) / 60000)),
+            total: order.total,
+            balance: order.balance,
+            pendingRequests: 0,
+            staleFromBusinessDate: null,
+          }
+        : null,
+    });
+    byArea.set(table.area, list);
+  }
+  return { areas: [...byArea].map(([area, list]) => ({ area, tables: list })) };
+}
+
+/** Valida la mesa como el backend: que exista y que no tenga otra cuenta abierta. */
+function checkTable(tableId: string | null | undefined, exceptOrderId?: string) {
+  if (!tableId) return null;
+  if (!findTable(tableId)) return problem(404, "TABLE_NOT_FOUND", "La mesa no existe");
+  if (openOrderOfTable(tableId, exceptOrderId)) return problem(409, "TABLE_HAS_OPEN_ORDER", "La mesa ya tiene una cuenta abierta");
+  return null;
 }
 
 // ---------------- Rutas ----------------
@@ -316,12 +366,39 @@ export const handlers = [
   http.post(`${BASE}/stores/:storeId/orders`, async ({ request }) => {
     await delay(250);
     if (!shift) return problem(409, "CASH_SHIFT_NOT_OPEN", "No hay turno abierto");
-    const body = (await request.json()) as { id?: string; items?: NewOrderItem[]; referenceLabel?: string };
+    const body = (await request.json()) as { id?: string; items?: NewOrderItem[]; channel?: string; tableId?: string; referenceLabel?: string };
+    if (body.channel === "table" && !body.tableId) return problem(400, "ORDER_TABLE_REQUIRED", "Elige la mesa de la cuenta");
+    const tableError = checkTable(body.tableId);
+    if (tableError) return tableError;
     try {
-      return HttpResponse.json(newOrder(body.items ?? [], body.id, body.referenceLabel), { status: 201 });
+      return HttpResponse.json(newOrder(body.items ?? [], body.id, body), { status: 201 });
     } catch (r) {
       return r as Response;
     }
+  }),
+
+  http.get(`${BASE}/stores/:storeId/tables`, () =>
+    HttpResponse.json(tables.map((t) => ({ ...t, storeId: STORE_ID, isActive: true, createdAt: now(), updatedAt: null }))),
+  ),
+  http.get(`${BASE}/stores/:storeId/floor`, async () => {
+    await delay(150);
+    return HttpResponse.json(floor());
+  }),
+
+  http.patch(`${BASE}/orders/:id`, async ({ params, request }) => {
+    await delay(200);
+    const order = orders.get(params.id as string);
+    if (!order) return problem(404, "ORDER_NOT_FOUND", "La cuenta no existe");
+    if (order.status !== "open") return problem(409, "ORDER_NOT_OPEN", "La cuenta no está abierta");
+    const patch = (await request.json()) as { tableId?: string | null; referenceLabel?: string | null; customerName?: string | null };
+    if (patch.tableId === null && order.channel === "table") return problem(400, "ORDER_TABLE_REQUIRED", "Una cuenta de mesa necesita su mesa");
+    const tableError = checkTable(patch.tableId, order.id);
+    if (tableError) return tableError;
+    if (patch.tableId !== undefined) order.tableId = patch.tableId as string;
+    if (patch.referenceLabel !== undefined) order.referenceLabel = patch.referenceLabel?.trim() || null;
+    if (patch.customerName !== undefined) order.customerName = patch.customerName?.trim() || null;
+    order.updatedAt = now();
+    return HttpResponse.json(order);
   }),
 
   http.get(`${BASE}/orders/:id`, ({ params }) => {
@@ -486,7 +563,7 @@ export const handlers = [
       businessDate: order.businessDate,
       createdAt: order.createdAt,
       store: { name: store.name, address: store.address, phone: store.phone },
-      tableName: null,
+      tableName: findTable(order.tableId)?.name ?? null,
       referenceLabel: order.referenceLabel,
       externalRef: null,
       customerName: order.customerName,

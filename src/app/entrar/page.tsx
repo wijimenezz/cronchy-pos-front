@@ -27,7 +27,7 @@ function StaffGrid({ onPick }: { onPick: (m: StaffMember) => void }) {
   return (
     <div className="w-full max-w-2xl space-y-6">
       <h2 className="text-2xl font-semibold tracking-tight">{t.login.who}</h2>
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
         {isLoading
           ? Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-28 rounded-xl" />)
           : data?.map((m) => (
