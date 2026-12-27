@@ -34,6 +34,25 @@ const DEVICES: DeviceSpec[] = [
   { kind: "kds", name: "Cocina" },
 ];
 
+/** Domicilio por WhatsApp (BR-DELIVERY-017): la tarifa dicha al cliente se cobra con este producto. */
+const DELIVERY = {
+  category: "Domicilios",
+  product: "Domicilio",
+  group: "Tarifa",
+  fees: [5000, 6000, 7000, 8000],
+};
+
+/**
+ * Frappes individuales (pedido 2026-12-25): cada sabor es un producto, y todos abren el modal
+ * con «Nivel de dulce», «Leche» y el acompañante de helado. El «Frappe» con sabores se archiva.
+ */
+const FRAPPES = {
+  template: "Frappe",
+  flavorGroup: "Sabor del frappe",
+  create: ["Frappe de Café", "Frappe de Fresa", "Frappe de Mocca"],
+  alsoConfigure: ["Frappe de Maracumango", "Frappe de Sandia Limon"],
+};
+
 function fail(msg: string): never {
   console.error(`\n✖ ${msg}\n`);
   process.exit(1);
@@ -131,7 +150,14 @@ async function main() {
     console.log(`  ${s.name.padEnd(18)} ${s.role.padEnd(8)} PIN ${s.pin}`);
   }
 
-  // 4) Tablets: crear o reutilizar por nombre; código de vinculación si hace falta
+  // 4) Producto «Domicilio»: categoría, grupo «Tarifa» (variant: se elige exactamente una) y
+  //    precio $0 solo en mostrador, en todas las sedes. Repetible: reutiliza por nombre.
+  await ensureDeliveryProduct(stores.map((s) => s.id));
+
+  // 5) Frappes individuales, con la ficha del «Frappe» menos el sabor.
+  await ensureFrappes();
+
+  // 6) Tablets: crear o reutilizar por nombre; código de vinculación si hace falta
   const devices = ok(
     await api.GET("/api/v1/stores/{storeId}/devices", { params: { path: { storeId: store.id } } }),
     "Listar tablets",
@@ -171,6 +197,107 @@ async function main() {
   }
 
   console.log(`\nListo. Abre http://localhost:3001/vincular y usa el código de cada aparato.\n`);
+}
+
+async function ensureDeliveryProduct(storeIds: string[]) {
+  const categories = ok(await api.GET("/api/v1/categories"), "Listar categorías").data;
+  const categoryId =
+    categories.find((c) => c.name === DELIVERY.category)?.id ??
+    ok(await api.POST("/api/v1/categories", { body: { name: DELIVERY.category } }), "Crear categoría").id;
+
+  const groups = ok(await api.GET("/api/v1/modifier-groups"), "Listar grupos").data;
+  let group = groups.find((g) => g.name === DELIVERY.group);
+  if (!group) {
+    group = ok(
+      await api.POST("/api/v1/modifier-groups", { body: { name: DELIVERY.group, type: "selection" } }),
+      "Crear grupo Tarifa",
+    );
+  }
+  const existing = new Set((group.options ?? []).map((o) => o.name));
+  for (const fee of DELIVERY.fees) {
+    const name = `${fee.toLocaleString("es-CO")}`;
+    if (existing.has(name)) continue;
+    ok(
+      await api.POST("/api/v1/modifier-groups/{id}/options", {
+        params: { path: { id: group.id } },
+        body: { name, priceDelta: fee },
+      }),
+      `Crear tarifa ${name}`,
+    );
+  }
+
+  const products = ok(await api.GET("/api/v1/products", { params: { query: { categoryId } } }), "Listar productos").data;
+  let productId = products.find((p) => p.name === DELIVERY.product)?.id;
+  if (!productId) {
+    productId = ok(
+      await api.POST("/api/v1/products", { body: { categoryId, name: DELIVERY.product } }),
+      "Crear producto Domicilio",
+    ).id;
+  }
+  ok(
+    await api.PUT("/api/v1/products/{id}/modifiers", {
+      params: { path: { id: productId } },
+      body: { sections: [{ kind: "variant", groupId: group.id, label: null }] },
+    }),
+    "Ficha de Domicilio",
+  );
+  ok(
+    await api.PUT("/api/v1/products/{id}/prices", {
+      params: { path: { id: productId } },
+      body: { prices: storeIds.map((storeId) => ({ storeId, channel: "counter" as const, price: 0, isEnabled: true })) },
+    }),
+    "Precio de Domicilio",
+  );
+  console.log(`\nProducto «${DELIVERY.product}» listo (tarifas ${DELIVERY.fees.map((f) => f / 1000 + " mil").join(", ")}).`);
+}
+
+type Section = NonNullable<paths["/api/v1/products/{id}/modifiers"]["put"]["requestBody"]>["content"]["application/json"]["sections"][number];
+
+async function productDetail(id: string) {
+  return ok(await api.GET("/api/v1/products/{id}", { params: { path: { id } } }), "Detalle de producto");
+}
+
+async function ensureFrappes() {
+  const active = ok(await api.GET("/api/v1/products"), "Listar productos").data;
+  // La plantilla: el «Frappe» con sabores mientras exista; si ya se archivó, el primero creado.
+  const template =
+    active.find((p) => p.name === FRAPPES.template) ?? active.find((p) => p.name === FRAPPES.create[0]);
+  if (!template) {
+    console.log("\nFrappes: no encontré el «Frappe» ni los individuales; nada que hacer.");
+    return;
+  }
+  const detail = await productDetail(template.id);
+  const prices = detail.prices.map(({ storeId, channel, price, isEnabled }) => ({ storeId, channel, price, isEnabled }));
+  // La ficha común: todo menos el grupo de sabor, en el formato de PUT /modifiers.
+  const sections = detail.modifiers.sections
+    .filter((s) => s.groupName !== FRAPPES.flavorGroup)
+    .map((s): Section => {
+      if (s.kind === "included") return { kind: "included", groupId: s.groupId, quantity: s.quantity ?? 1, label: s.label };
+      if (s.kind === "variant") return { kind: "variant", groupId: s.groupId, label: s.label };
+      if (s.kind === "extra") return { kind: "extra", groupId: s.groupId, upTo: s.upTo ?? 1, price: s.price ?? null, label: s.label };
+      return { kind: "upsell", groupId: s.groupId, upTo: s.upTo ?? 1, label: s.label };
+    });
+
+  for (const name of [...FRAPPES.create, ...FRAPPES.alsoConfigure]) {
+    let id = active.find((p) => p.name === name)?.id;
+    if (!id) {
+      if (!FRAPPES.create.includes(name)) continue; // los de fruta deben existir ya
+      id = ok(
+        await api.POST("/api/v1/products", { body: { categoryId: template.categoryId, name } }),
+        `Crear ${name}`,
+      ).id;
+      ok(await api.PUT("/api/v1/products/{id}/prices", { params: { path: { id } }, body: { prices } }), `Precios de ${name}`);
+    }
+    ok(
+      await api.PUT("/api/v1/products/{id}/modifiers", { params: { path: { id } }, body: { sections } }),
+      `Ficha de ${name}`,
+    );
+  }
+
+  if (template.name === FRAPPES.template) {
+    ok(await api.POST("/api/v1/products/{id}/archive", { params: { path: { id: template.id } } }), "Archivar «Frappe»");
+  }
+  console.log(`\nFrappes listos: ${[...FRAPPES.create, ...FRAPPES.alsoConfigure].join(", ")}.`);
 }
 
 main().catch((e) => fail(e instanceof Error ? e.message : String(e)));
