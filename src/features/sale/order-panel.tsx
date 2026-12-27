@@ -1,22 +1,24 @@
 "use client";
 
-import { AlertTriangle, ChefHat, LayoutGrid, Loader2, Minus, Plus, ReceiptText, ShoppingBag, Trash2, Undo2, UtensilsCrossed } from "lucide-react";
+import { AlertTriangle, Bike, CheckCircle2, ChefHat, XCircle, LayoutGrid, Loader2, Minus, Plus, ReceiptText, ShoppingBag, Trash2, Undo2, UtensilsCrossed } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { ServiceMode } from "@/features/pos/ui-store";
 import { t } from "@/i18n/es";
-import type { Order, OrderItem } from "@/lib/api/types";
+import type { Order, OrderItem, PosChannel } from "@/lib/api/types";
 import { formatCOP } from "@/lib/money";
 import { duracionCorta, minutosDesde } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { groupByService } from "./service";
+import { orderNo } from "@/lib/order-number";
 
 function modifiersSummary(item: OrderItem): { included: string; extras: string[] } {
   const groups = new Map<string, string[]>();
   const extras: string[] = [];
   for (const m of item.modifiers) {
-    if (m.mode === "extra") {
+    // La API dice `additional` en la línea (la ficha dice `extra`).
+    if (m.mode === "additional" || m.mode === "extra") {
       extras.push(`+ ${m.optionName}${m.quantity > 1 ? ` x${m.quantity}` : ""}`);
       continue;
     }
@@ -74,7 +76,10 @@ function Line({
             </span>
           )}
         </button>
-        <span className={cn("text-sm font-medium tabular-nums", voided && "line-through")}>{formatCOP(item.lineTotal)}</span>
+        <span className="flex flex-col items-end gap-1">
+          <span className={cn("text-sm font-medium tabular-nums", voided && "line-through")}>{formatCOP(item.lineTotal)}</span>
+          <PaidBadge item={item} />
+        </span>
       </div>
 
       <div className="mt-2 flex items-center justify-between pl-9">
@@ -124,6 +129,31 @@ function Line({
   );
 }
 
+/**
+ * Lo ya pagado por ítems (`paidQuantity` lo da la API): «Pagado» o «1 de 2 pagado».
+ * Un cobro por monto no marca líneas, así que ahí no aparece nada.
+ */
+export function paidLabel(item: Pick<OrderItem, "status" | "paidQuantity" | "pendingQuantity" | "quantity">): string | null {
+  if (item.status === "voided" || item.paidQuantity <= 0) return null;
+  return item.pendingQuantity === 0 ? t.sale.paidLine : t.sale.paidPartial(item.paidQuantity, item.quantity);
+}
+
+function PaidBadge({ item }: { item: OrderItem }) {
+  const label = paidLabel(item);
+  if (!label) return null;
+  const full = item.pendingQuantity === 0;
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium",
+        full ? "bg-success-soft text-success" : "bg-info-soft text-info",
+      )}
+    >
+      <CheckCircle2 className="size-3" /> {label}
+    </span>
+  );
+}
+
 function Row({ label, value, strong }: { label: string; value: number; strong?: boolean }) {
   return (
     <div className={cn("flex items-baseline justify-between", strong ? "text-lg font-semibold" : "text-sm text-muted-foreground")}>
@@ -146,6 +176,29 @@ function NameField({ initial, disabled, onCommit }: { initial: string; disabled:
       value={value}
       maxLength={60}
       disabled={disabled}
+      onChange={(e) => setValue(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+      }}
+      className="h-11"
+    />
+  );
+}
+
+/** Código del pedido en Rappi: se guarda al salir del campo (como el nombre). */
+function RappiCodeField({ initial, disabled, onCommit }: { initial: string; disabled: boolean; onCommit: (v: string) => void }) {
+  const [value, setValue] = useState(initial);
+  const commit = () => {
+    if (value.trim() !== initial) onCommit(value.trim());
+  };
+  return (
+    <Input
+      value={value}
+      maxLength={40}
+      disabled={disabled}
+      placeholder={t.channel.rappiCode}
+      aria-label={t.channel.rappiCode}
       onChange={(e) => setValue(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
@@ -184,6 +237,12 @@ function ModeSwitch({ mode, onMode }: { mode: ServiceMode; onMode: (m: ServiceMo
 }
 
 export type OrderHeaderView = {
+  /** Canal de la cuenta (o del borrador). */
+  channel: PosChannel;
+  /** Código del pedido en Rappi. */
+  externalRef: string;
+  /** Jornada vieja de una cuenta que sigue abierta («de ayer»). */
+  staleFrom: string | null;
   /** `#T1-014`, o null en una cuenta que aún no existe. */
   displayNumber: string | null;
   createdAt: string | null;
@@ -212,9 +271,20 @@ export function OrderPanel({
   onSend,
   onCharge,
   onPreBill,
+  onChannel,
+  onExternalRef,
+  onCancel,
+  onDelivery,
+  onCloseOrder,
   canCharge = true,
   className,
 }: {
+  /** Solo en una cuenta nueva: mostrador o Rappi (la mesa la da el salón). */
+  onChannel: (c: "counter" | "rappi") => void;
+  onExternalRef: (code: string) => void;
+  onCancel: () => void;
+  onDelivery: () => void;
+  onCloseOrder: () => void;
   order: Order | undefined;
   header: OrderHeaderView;
   /** `false` en el teléfono (modo mesero): sin cobrar. */
@@ -242,19 +312,53 @@ export function OrderPanel({
   const pendingCount = items.filter((i) => i.status === "pending").reduce((a, i) => a + i.quantity, 0);
   const incomplete = items.some((i) => i.status !== "voided" && i.missing.length > 0);
   const live = items.some((i) => i.status !== "voided");
+  const isRappi = header.channel === "rappi";
+  // Se cancela sin código mientras nada salió a cocina (lo enviado pide código: Fase 4).
+  const nothingSent = items.every((i) => i.status === "pending" || i.status === "voided");
+  const canCancelFree = !!order && nothingSent && !isRappi && order.paid === 0;
+  const readyToClose = !!order && live && order.balance <= 0 && pendingCount === 0 && !incomplete;
 
   return (
     <aside className={cn("flex min-h-0 flex-col bg-card md:border-l md:border-border", className)}>
       <header className="space-y-3 border-b border-dashed border-border px-4 py-3">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-lg font-semibold tabular-nums">{header.displayNumber ? `#${header.displayNumber}` : t.sale.newAccount}</p>
+          <p className="text-lg font-semibold tabular-nums">{header.displayNumber ? `${orderNo(header.displayNumber)}` : t.sale.newAccount}</p>
           <div className="flex items-center gap-2">
+            {header.staleFrom && (
+              <span className="rounded-full bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning">{t.account.stale}</span>
+            )}
+            {isRappi && <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-semibold">{t.channel.rappi}</span>}
             {savingHeader && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
             {header.createdAt && (
               <span className="text-sm text-muted-foreground tabular-nums">{duracionCorta(minutosDesde(header.createdAt))}</span>
             )}
           </div>
         </div>
+        {!order && header.channel !== "table" && (
+          <div role="radiogroup" aria-label="Canal" className="grid grid-cols-2 rounded-lg bg-muted p-1">
+            {(["counter", "rappi"] as const).map((c) => (
+              <button
+                key={c}
+                type="button"
+                role="radio"
+                aria-checked={header.channel === c}
+                onClick={() => onChannel(c)}
+                className={cn(
+                  "h-9 rounded-md text-sm font-medium",
+                  header.channel === c ? "bg-card text-foreground shadow-sm" : "text-muted-foreground",
+                )}
+              >
+                {t.channel[c]}
+              </button>
+            ))}
+          </div>
+        )}
+        {isRappi ? (
+          <div className="space-y-1">
+            <RappiCodeField key={header.key} initial={header.externalRef} disabled={savingHeader} onCommit={onExternalRef} />
+            <p className="text-xs text-muted-foreground">{t.channel.rappiHint}</p>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-[auto_1fr]">
           <Button
             variant={header.tableName ? "secondary" : "outline"}
@@ -265,9 +369,15 @@ export function OrderPanel({
             <LayoutGrid />
             <span className="truncate">{header.tableName ?? t.sale.chooseTable}</span>
           </Button>
-          <NameField key={header.key} initial={header.referenceLabel} disabled={savingHeader} onCommit={onRename} />
+          <NameField key={`${header.key}:${header.referenceLabel}`} initial={header.referenceLabel} disabled={savingHeader} onCommit={onRename} />
         </div>
-        <ModeSwitch mode={mode} onMode={onMode} />
+        )}
+        {!isRappi && <ModeSwitch mode={mode} onMode={onMode} />}
+        {header.channel === "counter" && (
+          <Button variant="outline" className="h-10 w-full" onClick={onDelivery} disabled={savingHeader}>
+            <Bike /> {t.account.delivery}
+          </Button>
+        )}
       </header>
 
       {!order ? (
@@ -335,20 +445,33 @@ export function OrderPanel({
             </p>
           )}
 
-          <div className="grid grid-cols-[auto_1fr] gap-2">
+          <div className={cn("grid gap-2", isRappi ? "grid-cols-1" : "grid-cols-[auto_1fr]")}>
             <Button variant="outline" className="h-12" onClick={onPreBill} disabled={!live}>
               {t.sale.preBill}
             </Button>
-            <Button variant={canCharge ? "secondary" : "default"} className="h-12 text-base" disabled={pendingCount === 0 || incomplete || sending} onClick={onSend}>
-              {sending ? <Loader2 className="animate-spin" /> : <ChefHat />}
-              {t.sale.send}
-              {pendingCount > 0 && <span className="rounded-full bg-foreground/10 px-2 text-xs tabular-nums">{pendingCount}</span>}
-            </Button>
+            {/* Rappi no pasa por cocina (ORDER_CHANNEL_NO_KITCHEN): sus ítems se consumen al cerrar. */}
+            {!isRappi && (
+              <Button variant={canCharge ? "secondary" : "default"} className="h-12 text-base" disabled={pendingCount === 0 || incomplete || sending} onClick={onSend}>
+                {sending ? <Loader2 className="animate-spin" /> : <ChefHat />}
+                {t.sale.send}
+                {pendingCount > 0 && <span className="rounded-full bg-foreground/10 px-2 text-xs tabular-nums">{pendingCount}</span>}
+              </Button>
+            )}
           </div>
-          {canCharge && (
-            <Button className="h-14 w-full text-lg" disabled={order.balance <= 0 || incomplete} onClick={onCharge}>
-              {t.sale.charge} <span className="tabular-nums">{formatCOP(order.balance)}</span>
-              <kbd className="ml-2 hidden rounded border border-primary-foreground/30 px-1.5 text-xs font-normal opacity-70 lg:inline">F2</kbd>
+          {canCharge &&
+            (readyToClose ? (
+              <Button className="h-14 w-full text-lg" onClick={onCloseOrder}>
+                {t.account.close}
+              </Button>
+            ) : (
+              <Button className="h-14 w-full text-lg" disabled={order.balance <= 0 || incomplete} onClick={onCharge}>
+                {t.sale.charge} <span className="tabular-nums">{formatCOP(order.balance)}</span>
+                <kbd className="ml-2 hidden rounded border border-primary-foreground/30 px-1.5 text-xs font-normal opacity-70 lg:inline">F2</kbd>
+              </Button>
+            ))}
+          {canCancelFree && (
+            <Button variant="ghost" className="h-10 w-full text-destructive" onClick={onCancel}>
+              <XCircle /> {t.account.cancel}
             </Button>
           )}
         </footer>

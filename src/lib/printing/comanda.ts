@@ -14,6 +14,7 @@ import type { KitchenTicket, Order } from "@/lib/api/types";
 import { formatCOP } from "@/lib/money";
 import { horaCorta } from "@/lib/time";
 import { crearTicket } from "./escpos";
+import { orderNo } from "@/lib/order-number";
 
 type TicketItem = KitchenTicket["sections"][number]["items"][number];
 type Modifier = TicketItem["modifiers"][number];
@@ -73,7 +74,7 @@ export function comanda(ticket: KitchenTicket, pago: string | null): Uint8Array 
 
   t.separador("=");
   if (anulacion) t.linea("ANULACION", { tamano: "doble", centrado: true, negrita: true });
-  t.linea(`#${ticket.displayNumber}`, { tamano: "doble", centrado: true, negrita: true });
+  t.linea(`${orderNo(ticket.displayNumber)}`, { tamano: "doble", centrado: true, negrita: true });
 
   // La mesa ya trae su nombre («Mesa 4», «Barra»): se imprime tal cual, en mayúsculas.
   const canal = ticket.tableName ? ticket.tableName.toUpperCase() : (CANAL[ticket.channel] ?? ticket.channel);

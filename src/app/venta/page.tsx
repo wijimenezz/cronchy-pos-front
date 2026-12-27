@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDown, Loader2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { POS_CONFIG } from "@/config/pos";
 import { ManagerAuthDialog, withManagerAuth } from "@/features/manager-auth/manager-auth";
@@ -9,7 +9,9 @@ import {
   addItemsVars,
   logout,
   useAddItems,
+  useCancelOrder,
   useCanCharge,
+  useCloseOrder,
   useCurrentShift,
   useMenu,
   useOpenOrders,
@@ -31,17 +33,27 @@ import { MenuPanel, SEARCH_INPUT_ID } from "@/features/sale/menu-panel";
 import { OpenShiftPanel } from "@/features/sale/open-shift-panel";
 import { OrderPanel } from "@/features/sale/order-panel";
 import { PaymentDialog } from "@/features/sale/payment-dialog";
-import { ProductDialog, type ProductChoice } from "@/features/sale/product-dialog";
+import { hasOptions, type ProductChoice } from "@/features/sale/product-dialog";
+import { choiceChanged, choiceFromItem, OptionsPanel } from "@/features/sale/options-panel";
 import { OrdersDrawer, TopBar } from "@/features/sale/top-bar";
 import { useIdleLock } from "@/features/sale/use-idle-lock";
 import { AccountBar } from "@/features/sale/account-bar";
+import {
+  CancelOrderDialog,
+  DeliveryDialog,
+  deliveryFeeSection,
+  deliveryLabel,
+  deliveryName,
+  type DeliveryPay,
+} from "@/features/sale/account-dialogs";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { useIsPhone } from "@/lib/use-media-query";
-import type { FloorTable, KitchenTicket, MenuProduct, OrderItem } from "@/lib/api/types";
+import { draftChannel, type FloorTable, type KitchenTicket, type MenuProduct, type OrderItem, type PosChannel } from "@/lib/api/types";
 import { t } from "@/i18n/es";
 import { useSessionStore } from "@/lib/auth/session-store";
 import { ApiError, mensajeDeError } from "@/lib/errors/api-error";
+import { orderNo } from "@/lib/order-number";
 
 const showError = (e: unknown) => toast.error(mensajeDeError(e));
 
@@ -49,7 +61,6 @@ function Sale() {
   const user = useSessionStore((s) => s.session?.user);
   const { data: store } = useStore();
   const shift = useCurrentShift();
-  const menu = useMenu();
   const openOrders = useOpenOrders();
   const activeId = usePosUi((s) => s.activeOrderId);
   const setActive = usePosUi((s) => s.setActiveOrder);
@@ -60,6 +71,9 @@ function Sale() {
   const setServiceMode = usePosUi((s) => s.setServiceMode);
   const order = useOrder(activeId);
   const tableNames = useTableNames();
+  // El canal manda: carta y métodos de pago salen del canal de la cuenta (o del borrador).
+  const channel: PosChannel = activeId && order.data ? (order.data.channel as PosChannel) : draftChannel(draft);
+  const menu = useMenu(channel);
 
   const add = useAddItems();
   const update = useUpdateItem();
@@ -67,6 +81,8 @@ function Sale() {
   const send = useSendOrder();
   const voidItem = useVoidItem();
   const updateOrder = useUpdateOrder();
+  const cancelOrder = useCancelOrder();
+  const closeOrder = useCloseOrder();
 
   // El ancho decide el diseño (teléfono o tablet); el perfil del aparato decide si cobra.
   const phone = useIsPhone();
@@ -74,11 +90,22 @@ function Sale() {
   const [drawer, setDrawer] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [floorMode, setFloorMode] = useState<FloorMode | null>(null);
-  const [picking, setPicking] = useState<{ product: MenuProduct; item?: OrderItem } | null>(null);
+  // Toma rápida: la línea cuyas opciones se están eligiendo en el panel (sin bloquear la carta).
+  const [editing, setEditing] = useState<{ itemId: string; productId: string } | null>(null);
+  // Lo último elegido en el panel; se guarda al pasar a otro producto, al tocar «Listo» o al cerrar.
+  const editDraft = useRef<{ itemId: string; choice: ProductChoice; original: ProductChoice } | null>(null);
+  // Los toques se encadenan: dos productos seguidos no crean dos cuentas.
+  const queue = useRef<Promise<void>>(Promise.resolve());
   const [ticket, setTicket] = useState<KitchenTicket | null>(null);
   const [voiding, setVoiding] = useState<OrderItem | null>(null);
   const [paying, setPaying] = useState(false);
   const [receiptFor, setReceiptFor] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [delivering, setDelivering] = useState(false);
+  // Sube en cada apertura: el diálogo arranca limpio sin reiniciarse si la cuenta termina de cargar.
+  const [deliveryOpenCount, setDeliveryOpenCount] = useState(0);
+  const [deliveryBusy, setDeliveryBusy] = useState(false);
+  const [deliveryError, setDeliveryError] = useState<string | null>(null);
 
   useStoreEvents();
 
@@ -96,24 +123,67 @@ function Sale() {
   const findProduct = (id: string) => products.find((p) => p.id === id);
   const hasOtherItems = !!current?.items.some((i) => i.status !== "voided");
 
-  const addProduct = (product: MenuProduct, choice?: ProductChoice) =>
-    add.mutate(
-      addItemsVars(activeId, [
-        {
-          productId: product.id,
-          quantity: choice?.quantity ?? 1,
-          selections: choice?.selections,
-          notes: choice?.notes,
-          isTakeaway: choice?.isTakeaway ?? serviceMode === "takeaway",
-        },
-      ], draft),
-      { onSuccess: () => setPicking(null), onError: showError },
-    );
-
-  const pick = (product: MenuProduct) => {
-    if (product.sections.some((s) => s.kind !== "upsell")) setPicking({ product });
-    else addProduct(product);
+  /** Guarda lo elegido en el panel si cambió algo (`PATCH /order-items/{id}`). */
+  const saveDraft = async () => {
+    const d = editDraft.current;
+    editDraft.current = null;
+    if (!d || !choiceChanged(d.choice, d.original)) return;
+    const { quantity, selections, notes, isTakeaway } = d.choice;
+    await update.mutateAsync({ itemId: d.itemId, patch: { quantity, selections, notes: notes ?? null, isTakeaway } });
   };
+
+  const enqueue = (job: () => Promise<void>) => {
+    queue.current = queue.current.then(job).catch((e: unknown) => {
+      showError(e);
+    });
+  };
+
+  /**
+   * Tocar un producto lo anota de una vez (toma rápida). Si tiene opciones, el panel pasa a esa
+   * línea; lo elegido en la anterior se guarda antes. Lee la cuenta activa y el borrador al
+   * momento de correr (no al tocar), por eso el segundo toque cae en la cuenta del primero.
+   */
+  const pick = (product: MenuProduct) =>
+    enqueue(async () => {
+      await saveDraft();
+      const ui = usePosUi.getState();
+      const vars = addItemsVars(
+        ui.activeOrderId,
+        [{ productId: product.id, quantity: 1, isTakeaway: ui.serviceMode === "takeaway" }],
+        ui.draft,
+      );
+      await add.mutateAsync(vars);
+      setEditing(hasOptions(product) ? { itemId: vars.items[0].id, productId: product.id } : null);
+    });
+
+  /** Abrir el panel sobre una línea pendiente (completarla o cambiarla). */
+  const editLine = (item: OrderItem) =>
+    enqueue(async () => {
+      await saveDraft();
+      setEditing({ itemId: item.id, productId: item.productId });
+    });
+
+  const closePanel = (choice?: ProductChoice) =>
+    enqueue(async () => {
+      if (choice && editDraft.current) editDraft.current.choice = choice;
+      await saveDraft();
+      setEditing(null);
+    });
+
+  // Si la línea ya no es un borrador (se envió, se quitó o cambió de cuenta), el panel no se muestra.
+  const editingItem = editing
+    ? current?.items.find((i) => i.id === editing.itemId && i.status === "pending")
+    : undefined;
+  const editingProduct = editing ? findProduct(editing.productId) : undefined;
+
+  const onPanelChange = useCallback(
+    (choice: ProductChoice) => {
+      if (!editingItem || !editingProduct) return;
+      const original = choiceFromItem(editingProduct, editingItem);
+      editDraft.current = { itemId: editingItem.id, choice, original };
+    },
+    [editingItem, editingProduct],
+  );
 
   // Mesa y nombre: sobre la cuenta si ya existe; si no, quedan en el borrador hasta el primer producto.
   const tableId = current ? current.tableId : (draft.tableId ?? null);
@@ -123,6 +193,73 @@ function Sale() {
     createdAt: current?.createdAt ?? null,
     tableName: tableId ? (tableNames.get(tableId) ?? "Mesa") : null,
     referenceLabel: (current ? current.referenceLabel : draft.referenceLabel) ?? "",
+    channel,
+    externalRef: (current ? current.externalRef : draft.externalRef) ?? "",
+    staleFrom: (current && openOrders.data?.find((o) => o.id === current.id)?.staleFromBusinessDate) || null,
+  };
+
+  const chooseChannel = (c: "counter" | "rappi") =>
+    setDraft(c === "rappi" ? { channel: "rappi", tableId: undefined, referenceLabel: undefined } : { channel: undefined, externalRef: undefined });
+
+  const setExternalRef = (code: string) => {
+    if (current) updateOrder.mutate({ orderId: current.id, patch: { externalRef: code || null } }, { onError: showError });
+    else setDraft({ externalRef: code || undefined });
+  };
+
+  // Cerrar una cuenta que ya quedó en $0 (pagada antes, o regalo); luego se ofrece el recibo.
+  const closeCurrent = () =>
+    current &&
+    closeOrder.mutate(current.id, {
+      onSuccess: (o) => {
+        setActive(null);
+        toast.success(`Cuenta ${orderNo(o.displayNumber)} cerrada`);
+        if (o.channel !== "rappi") setReceiptFor(o.id);
+      },
+      onError: showError,
+    });
+
+  const deliveryProduct = products.find((p) => p.name === "Domicilio" && deliveryFeeSection(p));
+
+  /**
+   * Domicilio por WhatsApp (BR-DELIVERY-017): nombre «DOMICILIO – x», todo para llevar y la
+   * línea «Domicilio» con la tarifa elegida. Si la cuenta no existe, la crea con esa línea.
+   */
+  const addDelivery = async ({ name, pay, optionId }: { name: string; pay: DeliveryPay; optionId: string | null }) => {
+    const section = deliveryFeeSection(deliveryProduct);
+    // Transferencia: la tarifa va en la cuenta. Efectivo contra entrega: no (la cobra el domiciliario).
+    const line =
+      pay === "transfer" && deliveryProduct && section && optionId
+        ? {
+            productId: deliveryProduct.id,
+            quantity: 1,
+            isTakeaway: true,
+            selections: [{ groupId: section.groupId, kind: "variant" as const, options: [{ optionId, quantity: 1 }] }],
+          }
+        : null;
+    if (pay === "transfer" && !line) return;
+    setDeliveryBusy(true);
+    setDeliveryError(null);
+    const label = deliveryLabel(name, pay);
+    try {
+      if (current) {
+        await updateOrder.mutateAsync({ orderId: current.id, patch: { referenceLabel: label } });
+        for (const item of current.items.filter((i) => i.status === "pending" && !i.isTakeaway)) {
+          await update.mutateAsync({ itemId: item.id, patch: { isTakeaway: true } });
+        }
+        if (line) await add.mutateAsync(addItemsVars(current.id, [line]));
+      } else if (line) {
+        await add.mutateAsync(addItemsVars(null, [line], { ...draft, channel: undefined, referenceLabel: label }));
+      } else {
+        // Cuenta aún sin productos y en efectivo: queda el nombre en el borrador hasta el primer producto.
+        setDraft({ channel: undefined, referenceLabel: label });
+      }
+      setServiceMode("takeaway");
+      setDelivering(false);
+    } catch (e) {
+      setDeliveryError(mensajeDeError(e));
+    } finally {
+      setDeliveryBusy(false);
+    }
   };
 
   const rename = (label: string) => {
@@ -172,7 +309,7 @@ function Sale() {
     return () => window.removeEventListener("keydown", onKey);
   }, [current, canCharge]);
 
-  const label = [header.tableName, header.displayNumber ? `#${header.displayNumber}` : t.sale.newAccount].filter(Boolean).join(" · ");
+  const label = [header.tableName, header.displayNumber ? `${orderNo(header.displayNumber)}` : t.sale.newAccount].filter(Boolean).join(" · ");
 
   const orderPanel = (className?: string) => (
     <OrderPanel
@@ -195,7 +332,7 @@ function Sale() {
       sending={send.isPending}
       onEditItem={(item) => {
         const product = findProduct(item.productId);
-        if (product) setPicking({ product, item });
+        if (product) editLine(item);
       }}
       onQuantity={(item, q) => update.mutate({ itemId: item.id, patch: { quantity: q } }, { onError: showError })}
       onRemove={(item) => remove.mutate(item.id, { onError: showError })}
@@ -203,8 +340,37 @@ function Sale() {
       onSend={sendToKitchen}
       onCharge={() => setPaying(true)}
       onPreBill={() => current && setReceiptFor(current.id)}
+      onChannel={chooseChannel}
+      onExternalRef={setExternalRef}
+      onCancel={() => setCancelling(true)}
+      onDelivery={() => {
+        setDeliveryError(null);
+        setDeliveryOpenCount((n) => n + 1);
+        setDelivering(true);
+      }}
+      onCloseOrder={closeCurrent}
     />
   );
+
+  // El panel de opciones: en tablet y PC ocupa la columna de la cuenta; en el teléfono, la mitad de abajo.
+  const optionsPanel = (className: string) =>
+    editing && editingItem && editingProduct ? (
+      <OptionsPanel
+        key={editingItem.id}
+        className={className}
+        product={editingProduct}
+        item={editingItem}
+        saving={update.isPending || remove.isPending}
+        onChange={onPanelChange}
+        onDone={(choice) => closePanel(choice)}
+        onClose={() => closePanel()}
+        onRemove={() => {
+          editDraft.current = null;
+          setEditing(null);
+          remove.mutate(editingItem.id, { onError: showError });
+        }}
+      />
+    ) : null;
 
   if (shift.isLoading) {
     return (
@@ -234,9 +400,15 @@ function Sale() {
       ) : (
         <div className="flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[1fr_minmax(320px,360px)] lg:grid-cols-[1fr_minmax(360px,420px)]">
           <MenuPanel menu={menu.data} loading={menu.isLoading} hasOtherItems={hasOtherItems} onPick={pick} />
-          {phone ? <AccountBar order={current} label={label} onOpen={() => setAccountOpen(true)} /> : orderPanel()}
+          {phone ? (
+            <AccountBar order={current} label={label} onOpen={() => setAccountOpen(true)} />
+          ) : (
+            (optionsPanel("min-h-0 md:border-l md:border-border") ?? orderPanel())
+          )}
         </div>
       )}
+
+      {phone && editing && optionsPanel("fixed inset-x-0 bottom-0 z-40 h-[58dvh] rounded-t-2xl border-t border-border shadow-2xl")}
 
       {phone && (
         <Sheet open={accountOpen} onOpenChange={setAccountOpen}>
@@ -270,24 +442,6 @@ function Sale() {
         }}
       />
 
-      <ProductDialog
-        key={picking ? `product:${picking.product.id}:${picking.item?.id ?? "new"}` : "product:none"}
-        product={picking?.product ?? null}
-        item={picking?.item}
-        defaultTakeaway={serviceMode === "takeaway"}
-        pending={add.isPending || update.isPending}
-        onClose={() => setPicking(null)}
-        onConfirm={(choice) => {
-          if (!picking) return;
-          if (picking.item) {
-            update.mutate(
-              { itemId: picking.item.id, patch: { quantity: choice.quantity, selections: choice.selections, notes: choice.notes ?? null, isTakeaway: choice.isTakeaway } },
-              { onSuccess: () => setPicking(null), onError: showError },
-            );
-          } else addProduct(picking.product, choice);
-        }}
-      />
-
       <FloorDialog
         mode={floorMode}
         onClose={() => setFloorMode(null)}
@@ -314,10 +468,41 @@ function Sale() {
           onClosed={(o) => {
             setPaying(false);
             setActive(null);
-            toast.success(`Cuenta #${o.displayNumber} cerrada`);
+            toast.success(`Cuenta ${orderNo(o.displayNumber)} cerrada`);
           }}
         />
       )}
+      <CancelOrderDialog
+        key={cancelling ? `cancel:${current?.id}` : "cancel:none"}
+        open={cancelling && !!current}
+        displayNumber={current?.displayNumber ?? ""}
+        pending={cancelOrder.isPending}
+        error={cancelOrder.isError ? mensajeDeError(cancelOrder.error) : null}
+        onClose={() => setCancelling(false)}
+        onConfirm={(reason) =>
+          current &&
+          cancelOrder.mutate(
+            { orderId: current.id, reason },
+            {
+              onSuccess: () => {
+                toast.success(t.account.cancelled(orderNo(current.displayNumber)));
+                setCancelling(false);
+                setActive(null);
+              },
+            },
+          )
+        }
+      />
+      <DeliveryDialog
+        key={`delivery:${deliveryOpenCount}`}
+        open={delivering}
+        product={deliveryProduct}
+        initialName={deliveryName(header.referenceLabel || "")}
+        pending={deliveryBusy}
+        error={deliveryError}
+        onClose={() => setDelivering(false)}
+        onConfirm={addDelivery}
+      />
       <ManagerAuthDialog />
     </div>
   );

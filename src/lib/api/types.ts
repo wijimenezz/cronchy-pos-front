@@ -48,8 +48,23 @@ export const toItemBody = (i: NewOrderItem): NewOrderItemBody => ({
 
 export type CreateOrderBody = ApiBody<"/api/v1/stores/{storeId}/orders", "post">;
 export type UpdateOrderBody = ApiBody<"/api/v1/orders/{id}", "patch">;
+/** Canales que abre el POS. `table` lo da la mesa; `rappi` se elige a mano (BR-ORDER-016). */
+export type PosChannel = "counter" | "table" | "rappi";
+
 /** Datos de la cuenta que el POS elige antes del primer producto. */
-export type OrderHeader = Pick<CreateOrderBody, "tableId" | "referenceLabel">;
+export type OrderHeader = Pick<CreateOrderBody, "tableId" | "referenceLabel" | "externalRef"> & {
+  /** Solo `rappi` se guarda aquí; mostrador o mesa salen de `tableId`. */
+  channel?: "rappi";
+};
+
+/** El canal de la cuenta nueva según lo elegido en el borrador. */
+export function draftChannel(h: OrderHeader): PosChannel {
+  if (h.channel === "rappi") return "rappi";
+  return h.tableId ? "table" : "counter";
+}
+
+/** Rappi usa la carta y los precios de mostrador (BR-ORDER-016). */
+export const menuChannel = (c: PosChannel): "counter" | "table" => (c === "table" ? "table" : "counter");
 
 export type Floor = ApiResponse<"/api/v1/stores/{storeId}/floor", "get", 200>;
 export type FloorArea = Floor["areas"][number];

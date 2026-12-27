@@ -10,6 +10,7 @@ import type { Receipt } from "@/lib/api/types";
 import { formatCOP } from "@/lib/money";
 import { fechaHoraCorta } from "@/lib/time";
 import { ANCHO, ajustar, centrar, crearTicket, derecha, envolver } from "./escpos";
+import { orderNo } from "@/lib/order-number";
 
 const COL_PRODUCTO = 20;
 const COL_CANTIDAD = 5;
@@ -42,7 +43,7 @@ export function recibo(r: Receipt, methodLabel: (code: string) => string): Uint8
       .separador();
   }
 
-  t.dato("Pedido:", `#${r.displayNumber}`).dato("Fecha:", fechaHoraCorta(r.createdAt));
+  t.dato("Pedido:", `${orderNo(r.displayNumber)}`).dato("Fecha:", fechaHoraCorta(r.createdAt));
   if (r.tableName) t.dato("Mesa:", r.tableName);
   if (r.customerName) t.dato("Cliente:", r.customerName);
   if (r.referenceLabel) t.dato("Referencia:", r.referenceLabel);

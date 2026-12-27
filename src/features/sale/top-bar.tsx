@@ -10,6 +10,7 @@ import { formatCOP } from "@/lib/money";
 import { duracionCorta, horaCorta, minutosDesde } from "@/lib/time";
 import { useIsPhone } from "@/lib/use-media-query";
 import { cn } from "@/lib/utils";
+import { orderNo } from "@/lib/order-number";
 
 function subscribeOnline(cb: () => void) {
   window.addEventListener("online", cb);
@@ -83,14 +84,21 @@ export function OrdersDrawer({
                   )}
                 >
                   <span className="flex items-baseline justify-between">
-                    <span className="font-semibold tabular-nums">#{o.displayNumber}</span>
+                    <span className="flex items-center gap-2">
+                      <span className="font-semibold tabular-nums">{orderNo(o.displayNumber)}</span>
+                      {o.staleFromBusinessDate && (
+                        <span className="rounded-full bg-warning-soft px-2 text-xs font-medium text-warning">{t.account.stale}</span>
+                      )}
+                    </span>
                     <span className={cn("flex items-center gap-1 text-xs font-medium tabular-nums", ageTone(min))}>
                       <Clock className="size-3" />
                       {duracionCorta(min)}
                     </span>
                   </span>
                   <span className="line-clamp-1 text-sm text-muted-foreground">
-                    {[o.tableId ? tableNames.get(o.tableId) : null, o.referenceLabel].filter(Boolean).join(" · ") || t.sale.counter}
+                    {o.channel === "rappi"
+                      ? [t.channel.rappi, o.externalRef].filter(Boolean).join(" · ")
+                      : [o.tableId ? tableNames.get(o.tableId) : null, o.referenceLabel].filter(Boolean).join(" · ") || t.sale.counter}
                   </span>
                   <span className="text-lg font-semibold tabular-nums">{formatCOP(o.total)}</span>
                 </button>
