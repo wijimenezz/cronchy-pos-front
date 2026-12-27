@@ -491,10 +491,21 @@ export const handlers = [
     if (order.items.some((i) => i.status !== "voided" && i.missing.length > 0)) {
       return problem(409, "ORDER_ITEM_INCOMPLETE", "Hay productos sin completar");
     }
-    const body = (await request.json()) as { id?: string; storePaymentMethodId: string; amount?: number; receivedAmount?: number };
+    const body = (await request.json()) as {
+      id?: string;
+      storePaymentMethodId: string;
+      amount?: number;
+      items?: { orderItemId: string; quantity: number }[];
+      receivedAmount?: number;
+      tipAmount?: number;
+    };
     const method = paymentMethods.find((m) => m.id === body.storePaymentMethodId);
     if (!method) return problem(404, "PAYMENT_METHOD_NOT_FOUND", "Método no encontrado");
-    const amount = body.amount ?? order.balance;
+    if (body.tipAmount && order.channel !== "table") return problem(409, "PAYMENT_TIP_NOT_ALLOWED", "La propina solo va en mesa");
+    // Por ítems: el mock suma precio × unidades (la API real prorratea descuentos).
+    const amount = body.items
+      ? body.items.reduce((a, it) => a + (order.items.find((i) => i.id === it.orderItemId)?.unitPrice ?? 0) * it.quantity, 0)
+      : (body.amount ?? order.balance);
     if (amount > order.balance) return problem(409, "PAYMENT_EXCEEDS_BALANCE", "El pago supera el saldo");
     if (method.kind === "cash" && body.receivedAmount != null && body.receivedAmount < amount) {
       return problem(422, "PAYMENT_RECEIVED_INSUFFICIENT", "Lo recibido no alcanza");
@@ -508,7 +519,7 @@ export const handlers = [
       methodKind: method.kind,
       status: "verified",
       amount,
-      tipAmount: 0,
+      tipAmount: body.tipAmount ?? 0,
       receivedAmount: method.kind === "cash" ? (body.receivedAmount ?? amount) : null,
       changeAmount: method.kind === "cash" ? (body.receivedAmount ?? amount) - amount : null,
       excessAmount: 0,

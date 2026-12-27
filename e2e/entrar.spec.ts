@@ -1,19 +1,9 @@
-import { expect, test, type Page } from "@playwright/test";
-import { adminLogin, CASHIER, e2eDevice, revoke, throwawayPos } from "./support/admin-api";
+import { expect, test } from "@playwright/test";
+import { adminLogin, e2eDevice, revoke, throwawayPos } from "./support/admin-api";
+import { enterWithPin, pair } from "./support/pos";
 
 test.beforeAll(adminLogin);
 
-async function pair(page: Page, code: string) {
-  await page.goto("/vincular");
-  await page.getByPlaceholder("XXXX-XXXX").fill(code.replace("-", ""));
-  await page.getByRole("button", { name: "Vincular" }).click();
-}
-
-async function enterWithPin(page: Page) {
-  await page.getByRole("button", { name: new RegExp(CASHIER.name, "i") }).click();
-  for (const digit of CASHIER.pin) await page.getByRole("button", { name: digit, exact: true }).click();
-  await page.getByRole("button", { name: "Entrar" }).click();
-}
 
 test("caja principal: vincular, elegir perfil, entrar con PIN y ver la carta real", async ({ page }) => {
   await pair(page, await e2eDevice("pos"));

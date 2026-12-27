@@ -10,10 +10,11 @@ import type {
   Order,
   OrderHeader,
   PairResult,
+  PosChannel,
   UpdateOrderBody,
   PaymentResult,
 } from "@/lib/api/types";
-import { toItemBody } from "@/lib/api/types";
+import { draftChannel, menuChannel, toItemBody } from "@/lib/api/types";
 import { useSessionStore, type DeviceKind, type DeviceProfile } from "@/lib/auth/session-store";
 import { IdempotencyKeeper, newId, runCommand, type CommandContext } from "@/lib/mutations/command";
 import { usePosUi } from "./ui-store";
@@ -28,7 +29,7 @@ export const keys = {
   staff: ["staff"] as const,
   store: ["store"] as const,
   shift: ["shift", "current"] as const,
-  menu: ["menu", "counter"] as const,
+  menu: (channel: "counter" | "table") => ["menu", channel] as const,
   paymentMethods: ["payment-methods"] as const,
   openOrders: ["orders", "open"] as const,
   floor: ["floor"] as const,
@@ -168,33 +169,47 @@ export function useOpenShift() {
   );
 }
 
-export function useMenu() {
+/** La carta del canal de la cuenta: mesa tiene la suya; mostrador y Rappi, la de mostrador. */
+export function useMenu(channel: PosChannel = "counter") {
+  const ch = menuChannel(channel);
   return useQuery({
-    queryKey: keys.menu,
+    queryKey: keys.menu(ch),
     queryFn: () =>
       unwrap(
         api.GET("/api/v1/stores/{storeId}/menu", {
-          params: { path: { storeId: storeId() }, query: { channel: "counter" } },
+          params: { path: { storeId: storeId() }, query: { channel: ch } },
         }),
       ),
     staleTime: 10 * 60_000,
   });
 }
 
-export function usePaymentMethods() {
+function useAllPaymentMethods() {
   return useQuery({
     queryKey: keys.paymentMethods,
     queryFn: () =>
       unwrap(
         api.GET("/api/v1/stores/{storeId}/payment-methods", { params: { path: { storeId: storeId() } } }),
-      ).then((r) => r.data.filter((m) => m.isEnabled && m.channels.includes("counter"))),
+      ).then((r) => r.data),
     staleTime: 10 * 60_000,
   });
 }
 
-/** `methodCode` → etiqueta legible, para tickets y pantalla. */
+/**
+ * Los métodos habilitados para el canal de la cuenta. Cada método dice en qué canales sirve
+ * (Nequi solo en mesa, Rappi solo en `rappi`…): el POS no lo decide.
+ */
+export function usePaymentMethods(channel: PosChannel = "counter") {
+  const all = useAllPaymentMethods();
+  return { ...all, data: all.data && methodsForChannel(all.data, channel) };
+}
+
+export const methodsForChannel = <M extends { isEnabled: boolean; channels: string[] }>(all: M[], channel: PosChannel) =>
+  all.filter((m) => m.isEnabled && m.channels.includes(channel));
+
+/** `methodCode` → etiqueta legible, para tickets y pantalla (de cualquier canal). */
 export function useMethodLabel() {
-  const { data } = usePaymentMethods();
+  const { data } = useAllPaymentMethods();
   return (code: string) => data?.find((m) => m.code === code)?.label ?? code;
 }
 
@@ -208,7 +223,7 @@ export function useOpenOrders() {
         api.GET("/api/v1/stores/{storeId}/orders", {
           params: { path: { storeId: storeId() }, query: { status: "open" } },
         }),
-      ).then((r) => r.data.filter((o) => o.channel === "counter" || o.channel === "table")),
+      ).then((r) => r.data.filter((o) => o.channel === "counter" || o.channel === "table" || o.channel === "rappi")),
     // Sin sondeo: los eventos `order.*` del stream la invalidan (features/pos/realtime.ts).
   });
 }
@@ -257,15 +272,18 @@ export function useAddItems() {
   return useCommand(
     async (vars: { orderId: string | null; items: NewOrderItem[]; newOrderId?: string; header?: OrderHeader }, ctx) => {
       if (!vars.orderId) {
-        const { tableId, referenceLabel } = vars.header ?? {};
+        const header = vars.header ?? {};
+        const channel = draftChannel(header);
         return unwrap(
           api.POST("/api/v1/stores/{storeId}/orders", {
             params: { path: { storeId: storeId() }, header: idem(ctx) },
             body: {
               id: vars.newOrderId,
-              channel: tableId ? "table" : "counter",
-              tableId: tableId || undefined,
-              referenceLabel: referenceLabel?.trim() || undefined,
+              channel,
+              // Rappi no lleva mesa ni nombre; mostrador y mesa no llevan código de Rappi.
+              tableId: channel === "table" ? header.tableId || undefined : undefined,
+              referenceLabel: channel === "rappi" ? undefined : header.referenceLabel?.trim() || undefined,
+              externalRef: channel === "rappi" ? header.externalRef?.trim() || undefined : undefined,
               items: vars.items.map(toItemBody),
             },
           }),
@@ -357,19 +375,38 @@ export function useVoidItem() {
   );
 }
 
+export type PayVars = {
+  orderId: string;
+  paymentId: string;
+  storePaymentMethodId: string;
+  /** Por monto: cuánto. Por ítems: no va (lo calcula el servidor). */
+  amount?: number;
+  /** Por ítems: qué líneas y cuántas unidades paga esta persona. */
+  items?: { orderItemId: string; quantity: number }[];
+  receivedAmount?: number;
+  /** Solo en mesa (`PAYMENT_TIP_NOT_ALLOWED` en otro canal). */
+  tipAmount?: number;
+};
+
+/** El cuerpo del cobro: por monto o por ítems, nunca los dos. */
+export function payBody(v: PayVars) {
+  return {
+    id: v.paymentId,
+    storePaymentMethodId: v.storePaymentMethodId,
+    ...(v.items?.length ? { items: v.items } : { amount: v.amount }),
+    ...(v.receivedAmount ? { receivedAmount: v.receivedAmount } : {}),
+    ...(v.tipAmount ? { tipAmount: v.tipAmount } : {}),
+  };
+}
+
 export function usePay() {
   const qc = useQueryClient();
   return useCommand(
-    (vars: { orderId: string; storePaymentMethodId: string; amount: number; receivedAmount?: number; paymentId: string }, ctx) =>
+    (vars: PayVars, ctx) =>
       unwrap(
         api.POST("/api/v1/orders/{id}/payments", {
           params: { path: { id: vars.orderId }, header: idem(ctx) },
-          body: {
-            id: vars.paymentId,
-            storePaymentMethodId: vars.storePaymentMethodId,
-            amount: vars.amount,
-            receivedAmount: vars.receivedAmount,
-          },
+          body: payBody(vars),
         }),
       ),
     {
@@ -388,6 +425,27 @@ export function useCloseOrder() {
         qc.setQueryData(keys.order(order.id), order);
         qc.invalidateQueries({ queryKey: keys.openOrders });
         qc.invalidateQueries({ queryKey: keys.floor });
+      },
+    },
+  );
+}
+
+/** Cancelar una cuenta. Sin nada enviado no pide código; con algo enviado (Fase 4) lo pide. */
+export function useCancelOrder() {
+  const qc = useQueryClient();
+  return useCommand(
+    (vars: { orderId: string; reason: string }, ctx) =>
+      unwrap(
+        api.POST("/api/v1/orders/{id}/cancel", {
+          params: { path: { id: vars.orderId }, header: idem(ctx) },
+          body: { reason: vars.reason },
+        }),
+      ),
+    {
+      onSuccess: (_r, vars) => {
+      qc.invalidateQueries({ queryKey: keys.order(vars.orderId) });
+      qc.invalidateQueries({ queryKey: keys.openOrders });
+      qc.invalidateQueries({ queryKey: keys.floor });
       },
     },
   );

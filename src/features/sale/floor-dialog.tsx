@@ -9,6 +9,7 @@ import { formatCOP } from "@/lib/money";
 import { duracionCorta } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { ageTone } from "./top-bar";
+import { orderNo } from "@/lib/order-number";
 
 /**
  * El salón (BR-ORDER-005). Dos usos:
@@ -58,8 +59,9 @@ function TableCard({
       {order ? (
         <>
           <span className="text-sm text-muted-foreground tabular-nums">
-            #{order.displayNumber}
+            {orderNo(order.displayNumber)}
             {table.status === "pending" && ` · ${t.floor.pending}`}
+            {order.staleFromBusinessDate && ` · ${t.account.stale}`}
             {current && ` · ${t.floor.current}`}
           </span>
           <span className="text-lg font-semibold tabular-nums">{formatCOP(order.total)}</span>

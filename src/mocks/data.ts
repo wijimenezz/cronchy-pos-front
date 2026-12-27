@@ -43,14 +43,15 @@ export const staff = [
   { id: "019a0000-0000-7000-8000-0000000000a4", name: "Mateo Díaz", role: "cashier" },
 ] as const;
 
+// Como en la API local: cada método dice en qué canales sirve (Nequi solo en mesa, Rappi solo en rappi).
 export const paymentMethods: PaymentMethod[] = [
-  { code: "cash", label: "Efectivo", kind: "cash", requiresProof: false },
-  { code: "nequi", label: "Nequi", kind: "transfer", requiresProof: false },
-  { code: "bold", label: "Bold (datáfono)", kind: "transfer", requiresProof: false },
+  { code: "cash", label: "Efectivo", kind: "cash", requiresProof: false, channels: ["counter", "table", "delivery", "pickup"] },
+  { code: "nequi", label: "Nequi / Bre-B", kind: "transfer", requiresProof: false, channels: ["table", "delivery", "pickup"] },
+  { code: "bold", label: "Transferencia (Bold)", kind: "transfer", requiresProof: false, channels: ["counter", "table"] },
+  { code: "rappi", label: "Rappi por cobrar", kind: "aggregator", requiresProof: false, channels: ["rappi"] },
 ].map((m, i) => ({
   id: `019a0000-0000-7000-8000-0000000000b${i + 1}`,
   storeId: STORE_ID,
-  channels: ["counter", "table", "pickup"],
   isEnabled: true,
   paymentKey: null,
   accountHolder: null,

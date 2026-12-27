@@ -10,6 +10,7 @@ import { printKitchenTicket, printReceipt } from "@/features/printing/print-acti
 import { t } from "@/i18n/es";
 import type { KitchenTicket, Order, OrderItem } from "@/lib/api/types";
 import { cn } from "@/lib/utils";
+import { orderNo } from "@/lib/order-number";
 
 /**
  * Tras enviar a cocina: la comanda ya existe en el servidor y aquí se imprime con UN toque.
@@ -39,7 +40,7 @@ export function KitchenTicketDialog({
             <ChefHat className="size-7" />
           </span>
           <DialogTitle className="text-xl">
-            {isVoid ? `Anulación #${ticket.displayNumber}` : t.kitchen.sent(ticket.displayNumber)}
+            {isVoid ? `Anulación ${orderNo(ticket.displayNumber)}` : t.kitchen.sent(orderNo(ticket.displayNumber))}
           </DialogTitle>
           <DialogDescription>
             {ticket.totalUnits} {ticket.totalUnits === 1 ? "ítem" : "ítems"} · envío {ticket.sequence}
@@ -71,7 +72,7 @@ export function ReceiptDialog({ orderId, onClose }: { orderId: string | null; on
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>{data?.isPreliminary === false ? "Recibo" : t.sale.preBill}</DialogTitle>
-          <DialogDescription>{data ? `Cuenta #${data.displayNumber}` : "Preparando…"}</DialogDescription>
+          <DialogDescription>{data ? `Cuenta ${orderNo(data.displayNumber)}` : "Preparando…"}</DialogDescription>
         </DialogHeader>
         <Button
           autoFocus

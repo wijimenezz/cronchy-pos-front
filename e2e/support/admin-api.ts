@@ -88,6 +88,17 @@ export async function throwawayPos(): Promise<{ id: string; pairingCode: string 
   return { id: d.id, pairingCode: d.pairingCode };
 }
 
+/** Una mesa nueva y libre para el recorrido (nombre único). */
+export async function createTable(): Promise<string> {
+  const store = await firstStore();
+  const name = `E2E ${Date.now().toString(36).slice(-5)}`;
+  ok(
+    await api.POST("/api/v1/stores/{storeId}/tables", { params: { path: { storeId: store.id } }, body: { name, area: "E2E" } }),
+    "crear mesa",
+  );
+  return name;
+}
+
 export async function revoke(deviceId: string): Promise<void> {
   ok(await api.POST("/api/v1/devices/{id}/revoke", { params: { path: { id: deviceId } } }), "revocar");
 }
