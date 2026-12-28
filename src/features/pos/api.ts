@@ -18,6 +18,8 @@ import { draftChannel, menuChannel, toItemBody } from "@/lib/api/types";
 import { useSessionStore, type DeviceKind, type DeviceProfile } from "@/lib/auth/session-store";
 import { IdempotencyKeeper, newId, runCommand, type CommandContext } from "@/lib/mutations/command";
 import { usePosUi } from "./ui-store";
+import { useStaleOrdersNotice } from "@/features/cash/shift-panels";
+import { useSoldOutReview } from "@/features/availability/api";
 
 const storeId = () => {
   const id = useSessionStore.getState().device?.storeId;
@@ -165,7 +167,15 @@ export function useOpenShift() {
           params: { path: { storeId: storeId() }, header: idem(ctx) },
         }),
       ),
-    { onSuccess: () => qc.invalidateQueries({ queryKey: keys.shift }) },
+    {
+      onSuccess: (r) => {
+        qc.invalidateQueries({ queryKey: keys.shift });
+        // Cuentas abiertas de jornadas anteriores: se avisan al abrir (BR-ORDER-005).
+        if (r.staleOpenOrders.length > 0) useStaleOrdersNotice.getState().set(r.staleOpenOrders);
+        // Lo agotado no vuelve solo al otro día: se pregunta si sigue agotado.
+        useSoldOutReview.getState().ask();
+      },
+    },
   );
 }
 
@@ -184,7 +194,7 @@ export function useMenu(channel: PosChannel = "counter") {
   });
 }
 
-function useAllPaymentMethods() {
+export function useAllPaymentMethods() {
   return useQuery({
     queryKey: keys.paymentMethods,
     queryFn: () =>
@@ -359,11 +369,16 @@ export function useSendOrder() {
 export function useVoidItem() {
   const qc = useQueryClient();
   return useCommand(
-    (vars: { itemId: string; quantity: number; reason: string; managerAuthorization?: ManagerAuthorization }, ctx) =>
+    (vars: { itemId: string; quantity: number; reason: string; notPrepared?: boolean; managerAuthorization?: ManagerAuthorization }, ctx) =>
       unwrap(
         api.POST("/api/v1/order-items/{id}/void", {
           params: { path: { id: vars.itemId }, header: idem(ctx) },
-          body: { quantity: vars.quantity, reason: vars.reason, managerAuthorization: vars.managerAuthorization },
+          body: {
+            quantity: vars.quantity,
+            reason: vars.reason,
+            ...(vars.notPrepared ? { notPrepared: true } : {}),
+            managerAuthorization: vars.managerAuthorization,
+          },
         }),
       ),
     {
@@ -430,15 +445,30 @@ export function useCloseOrder() {
   );
 }
 
-/** Cancelar una cuenta. Sin nada enviado no pide código; con algo enviado (Fase 4) lo pide. */
+export type CancelVars = {
+  orderId: string;
+  reason: string;
+  /** Ítems enviados cuya comanda no se empezó: vuelven al stock (BR-INV-008). */
+  notPrepared?: string[];
+  /** Solo y obligatorio en Rappi: ¿el pedido ya había salido? */
+  leftStore?: boolean;
+  managerAuthorization?: ManagerAuthorization;
+};
+
+/** Cancelar una cuenta. Sin nada enviado ni pagos no pide código; si no, sí (BR-ORDER-008). */
 export function useCancelOrder() {
   const qc = useQueryClient();
   return useCommand(
-    (vars: { orderId: string; reason: string }, ctx) =>
+    (vars: CancelVars, ctx) =>
       unwrap(
         api.POST("/api/v1/orders/{id}/cancel", {
           params: { path: { id: vars.orderId }, header: idem(ctx) },
-          body: { reason: vars.reason },
+          body: {
+            reason: vars.reason,
+            ...(vars.notPrepared?.length ? { notPrepared: vars.notPrepared } : {}),
+            ...(vars.leftStore !== undefined ? { leftStore: vars.leftStore } : {}),
+            ...(vars.managerAuthorization ? { managerAuthorization: vars.managerAuthorization } : {}),
+          },
         }),
       ),
     {
@@ -448,6 +478,64 @@ export function useCancelOrder() {
       qc.invalidateQueries({ queryKey: keys.floor });
       },
     },
+  );
+}
+
+// ---------------- Descuento manual y cupón (Fase 4) ----------------
+
+/** Descuento manual: % o monto fijo, con motivo y el código del encargado (uno vivo por cuenta). */
+export function useApplyDiscount() {
+  const qc = useQueryClient();
+  return useCommand(
+    (
+      vars: { orderId: string; body: { percentBps?: number; fixedAmount?: number; reason: string }; managerAuthorization?: ManagerAuthorization },
+      ctx,
+    ) =>
+      unwrap(
+        api.POST("/api/v1/orders/{id}/discounts", {
+          params: { path: { id: vars.orderId }, header: idem(ctx) },
+          body: { ...vars.body, ...(vars.managerAuthorization ? { managerAuthorization: vars.managerAuthorization } : {}) },
+        }),
+      ),
+    { onSuccess: (_r, vars) => qc.invalidateQueries({ queryKey: keys.order(vars.orderId) }) },
+  );
+}
+
+export function useRemoveDiscount() {
+  const qc = useQueryClient();
+  return useCommand(
+    (vars: { orderId: string; discountId: string; managerAuthorization?: ManagerAuthorization }, ctx) =>
+      unwrap(
+        api.POST("/api/v1/order-discounts/{id}/remove", {
+          params: { path: { id: vars.discountId }, header: idem(ctx) },
+          body: vars.managerAuthorization ? { managerAuthorization: vars.managerAuthorization } : {},
+        }),
+      ),
+    { onSuccess: (_r, vars) => qc.invalidateQueries({ queryKey: keys.order(vars.orderId) }) },
+  );
+}
+
+/** Aplica (o reemplaza) el cupón. Solo mostrador y mesa; no pide código salvo al reemplazar un regalo ya enviado. */
+export function useApplyCoupon() {
+  const qc = useQueryClient();
+  return useCommand(
+    (vars: { orderId: string; code: string; managerAuthorization?: ManagerAuthorization }, ctx) =>
+      unwrap(
+        api.PUT("/api/v1/orders/{id}/coupon", {
+          params: { path: { id: vars.orderId }, header: idem(ctx) },
+          body: { code: vars.code.trim(), ...(vars.managerAuthorization ? { managerAuthorization: vars.managerAuthorization } : {}) },
+        }),
+      ),
+    { onSuccess: (_r, vars) => qc.invalidateQueries({ queryKey: keys.order(vars.orderId) }) },
+  );
+}
+
+export function useRemoveCoupon() {
+  const qc = useQueryClient();
+  return useCommand(
+    (vars: { orderId: string }, ctx) =>
+      unwrap(api.DELETE("/api/v1/orders/{id}/coupon", { params: { path: { id: vars.orderId }, header: idem(ctx) } as never })),
+    { onSuccess: (_r, vars) => qc.invalidateQueries({ queryKey: keys.order(vars.orderId) }) },
   );
 }
 

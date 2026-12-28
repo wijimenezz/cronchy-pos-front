@@ -82,6 +82,11 @@ const MENSAJES: Record<string, string> = {
   DEVICE_UNAUTHORIZED: "Esta tablet no está registrada. Vincúlala de nuevo.",
   DEVICE_PAIRING_CODE_INVALID: "Código inválido o vencido. Pide uno nuevo al administrador.",
   RATE_LIMITED: "Demasiadas peticiones. Espera un momento.",
+  SUPPLIER_ITEM_TAKEN: "Ese proveedor ya tiene ese producto con esa presentación.",
+  SUPPLIER_ITEM_CODE_TAKEN: "Ese proveedor ya usa ese código en otro producto.",
+  SUPPLIER_INACTIVE: "Ese proveedor está desactivado.",
+  SUPPLY_PRESENTATION_NAME_TAKEN: "Ese insumo ya tiene una presentación con ese nombre.",
+  SUPPLY_PRESENTATION_INACTIVE: "Esa presentación está desactivada.",
 };
 
 export function mensajeDeError(error: unknown): string {

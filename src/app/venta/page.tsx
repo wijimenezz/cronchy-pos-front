@@ -1,6 +1,7 @@
 "use client";
 
 import { ChevronDown, Loader2 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { POS_CONFIG } from "@/config/pos";
@@ -9,8 +10,12 @@ import {
   addItemsVars,
   logout,
   useAddItems,
+  useApplyCoupon,
+  useApplyDiscount,
   useCancelOrder,
   useCanCharge,
+  useRemoveCoupon,
+  useRemoveDiscount,
   useCloseOrder,
   useCurrentShift,
   useMenu,
@@ -39,6 +44,11 @@ import { KitchenTicketDialog, ReceiptDialog, VoidDialog } from "@/features/sale/
 import { FloorDialog, type FloorMode } from "@/features/sale/floor-dialog";
 import { MenuPanel, SEARCH_INPUT_ID } from "@/features/sale/menu-panel";
 import { OpenShiftPanel } from "@/features/sale/open-shift-panel";
+import { ShiftBlocker, StaleOrdersDialog } from "@/features/cash/shift-panels";
+import { shiftView } from "@/features/cash/shift-state";
+import { useShiftHistory } from "@/features/cash/api";
+import { DeliveryPayoutDialog, needsDeliveryPayout } from "@/features/cash/delivery-payout";
+import { MovementSheet } from "@/features/cash/movement-sheet";
 import { OrderPanel } from "@/features/sale/order-panel";
 import { PaymentDialog } from "@/features/sale/payment-dialog";
 import { hasOptions, type ProductChoice } from "@/features/sale/product-dialog";
@@ -46,8 +56,12 @@ import { choiceChanged, choiceFromItem, OptionsPanel } from "@/features/sale/opt
 import { OrdersDrawer, TopBar } from "@/features/sale/top-bar";
 import { useIdleLock } from "@/features/sale/use-idle-lock";
 import { AccountBar } from "@/features/sale/account-bar";
+import { CouponDialog, couponError, DiscountDialog } from "@/features/sale/discount-dialogs";
+import { cancelNeedsCode, discountBody, notPreparedCandidates, ticketNotStarted, type DiscountChoice } from "@/features/sale/order-model";
+import { AvailabilitySheet, QuickSoldOutDialog, StaleSoldOutDialog } from "@/features/availability/availability-sheet";
 import {
   CancelOrderDialog,
+  type CancelChoice,
   DeliveryDialog,
   deliveryFeeSection,
   deliveryLabel,
@@ -57,7 +71,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { useIsPhone } from "@/lib/use-media-query";
-import { draftChannel, type FloorTable, type KitchenTicket, type MenuProduct, type OrderItem, type PosChannel } from "@/lib/api/types";
+import { draftChannel, type FloorTable, type KitchenTicket, type MenuProduct, type Order, type OrderItem, type PosChannel } from "@/lib/api/types";
 import { t } from "@/i18n/es";
 import { useSessionStore } from "@/lib/auth/session-store";
 import { ApiError, mensajeDeError } from "@/lib/errors/api-error";
@@ -91,6 +105,10 @@ function Sale() {
   const updateOrder = useUpdateOrder();
   const cancelOrder = useCancelOrder();
   const closeOrder = useCloseOrder();
+  const applyDiscount = useApplyDiscount();
+  const removeDiscount = useRemoveDiscount();
+  const applyCoupon = useApplyCoupon();
+  const removeCoupon = useRemoveCoupon();
 
   // El ancho decide el diseño (teléfono o tablet); el perfil del aparato decide si cobra.
   const phone = useIsPhone();
@@ -105,11 +123,23 @@ function Sale() {
   // Los toques se encadenan: dos productos seguidos no crean dos cuentas.
   const queue = useRef<Promise<void>>(Promise.resolve());
   const [ticket, setTicket] = useState<KitchenTicket | null>(null);
+  // La cuenta de la comanda a imprimir: al cancelar ya no es la activa.
+  const [ticketOrder, setTicketOrder] = useState<Order | null>(null);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [discountOpen, setDiscountOpen] = useState(false);
+  const [discountError, setDiscountError] = useState<string | null>(null);
+  const [couponOpen, setCouponOpen] = useState(false);
+  const [couponErr, setCouponErr] = useState<string | null>(null);
+  const [availabilityOpen, setAvailabilityOpen] = useState(false);
+  const [quickProduct, setQuickProduct] = useState<MenuProduct | null>(null);
   const [voiding, setVoiding] = useState<OrderItem | null>(null);
   const [paying, setPaying] = useState(false);
   const [receiptFor, setReceiptFor] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [authyOpen, setAuthyOpen] = useState(false);
+  const [movementOpen, setMovementOpen] = useState(false);
+  // Al cerrar un domicilio por WhatsApp pagado por transferencia: pagarle la tarifa al domiciliario.
+  const [payoutFor, setPayoutFor] = useState<Order | null>(null);
   const [authySnoozed, setAuthySnoozed] = useState(false);
   const [delivering, setDelivering] = useState(false);
   // Sube en cada apertura: el diálogo arranca limpio sin reiniciarse si la cuenta termina de cargar.
@@ -123,6 +153,12 @@ function Sale() {
   const me = useMe();
   const storeIdHere = useSessionStore((s) => s.device?.storeId);
   const isAuthorizer = canAuthorizeHere(me.data, storeIdHere);
+
+  const router = useRouter();
+  // La hora de cierre solo viene en el historial (el turno actual no la trae).
+  const closedShiftId = shift.data?.status === "closed" ? shift.data.id : undefined;
+  const history = useShiftHistory(!!closedShiftId);
+  const closedAt = history.data?.data.find((s) => s.id === closedShiftId)?.closedAt ?? null;
   const showAuthyReminder =
     !!user && needsAuthyReminder(me.data, storeIdHere) && !authySnoozed && !isAuthyReminderSnoozed(user.id);
 
@@ -230,7 +266,8 @@ function Sale() {
       onSuccess: (o) => {
         setActive(null);
         toast.success(`Cuenta ${orderNo(o.displayNumber)} cerrada`);
-        if (o.channel !== "rappi") setReceiptFor(o.id);
+        if (needsDeliveryPayout(o)) setPayoutFor(o);
+        else if (o.channel !== "rappi") setReceiptFor(o.id);
       },
       onError: showError,
     });
@@ -294,7 +331,81 @@ function Sale() {
   const sendToKitchen = () =>
     current && send.mutate(current.id, { onSuccess: setTicket, onError: showError });
 
-  const startVoid = async (vars: { quantity: number; reason: string }) => {
+  /** Cancelar la cuenta: sin código si nunca salió nada ni hay pagos; si no, lo autoriza el encargado. */
+  const startCancel = async (choice: CancelChoice) => {
+    if (!current) return;
+    setCancelError(null);
+    const order0 = current;
+    try {
+      const r = await withManagerAuth(`Cancelar la cuenta ${orderNo(order0.displayNumber)}`, (auth) =>
+        cancelOrder.mutateAsync({
+          orderId: order0.id,
+          reason: choice.reason,
+          notPrepared: choice.notPrepared ? notPreparedCandidates(order0) : undefined,
+          leftStore: choice.leftStore,
+          managerAuthorization: auth,
+        }),
+      );
+      if (!r) return;
+      toast.success(t.account.cancelled(orderNo(order0.displayNumber)));
+      setCancelling(false);
+      setActive(null);
+      if (r.voidTicket) {
+        setTicketOrder(r as unknown as Order);
+        setTicket(r.voidTicket as KitchenTicket);
+      }
+    } catch (e) {
+      setCancelError(mensajeDeError(e));
+    }
+  };
+
+  const startDiscount = async (choice: DiscountChoice, reason: string) => {
+    if (!current) return;
+    setDiscountError(null);
+    const id = current.id;
+    try {
+      const r = await withManagerAuth("Descuento", (auth) =>
+        applyDiscount.mutateAsync({ orderId: id, body: discountBody(choice, reason), managerAuthorization: auth }),
+      );
+      if (r) {
+        setDiscountOpen(false);
+        toast.success("Descuento aplicado");
+      }
+    } catch (e) {
+      setDiscountError(mensajeDeError(e));
+    }
+  };
+
+  const startRemoveDiscount = async (discountId: string) => {
+    if (!current) return;
+    const id = current.id;
+    try {
+      const r = await withManagerAuth("Quitar el descuento", (auth) =>
+        removeDiscount.mutateAsync({ orderId: id, discountId, managerAuthorization: auth }),
+      );
+      if (r) toast.success("Descuento retirado");
+    } catch (e) {
+      showError(e);
+    }
+  };
+
+  const startCoupon = async (code: string) => {
+    if (!current) return;
+    setCouponErr(null);
+    const id = current.id;
+    try {
+      // Reemplazar un regalo ya enviado lo anula: ahí la API pide el código.
+      const r = await withManagerAuth("Cambiar el cupón", (auth) => applyCoupon.mutateAsync({ orderId: id, code, managerAuthorization: auth }));
+      if (r) {
+        setCouponOpen(false);
+        toast.success("Cupón aplicado");
+      }
+    } catch (e) {
+      setCouponErr(couponError(e));
+    }
+  };
+
+  const startVoid = async (vars: { quantity: number; reason: string; notPrepared?: boolean }) => {
     if (!voiding) return;
     try {
       const result = await withManagerAuth(`Anular ${vars.quantity}× ${voiding.productName}`, (auth) =>
@@ -302,6 +413,7 @@ function Sale() {
       );
       if (result) {
         setVoiding(null);
+        setTicketOrder(null);
         setTicket(result);
       }
     } catch (e) {
@@ -359,7 +471,20 @@ function Sale() {
       onPreBill={() => current && setReceiptFor(current.id)}
       onChannel={chooseChannel}
       onExternalRef={setExternalRef}
-      onCancel={() => setCancelling(true)}
+      onCancel={() => {
+        setCancelError(null);
+        setCancelling(true);
+      }}
+      onDiscount={() => {
+        setDiscountError(null);
+        setDiscountOpen(true);
+      }}
+      onCoupon={() => {
+        setCouponErr(null);
+        setCouponOpen(true);
+      }}
+      onRemoveDiscount={startRemoveDiscount}
+      onRemoveCoupon={() => current && removeCoupon.mutate({ orderId: current.id }, { onError: showError })}
       onDelivery={() => {
         setDeliveryError(null);
         setDeliveryOpenCount((n) => n + 1);
@@ -389,6 +514,10 @@ function Sale() {
       />
     ) : null;
 
+  // Qué deja hacer el turno: vender, abrirlo, o una pantalla que explica por qué no (BR-CASH-001).
+  const view = shiftView(shift.data);
+  const selling = view.kind === "open";
+
   if (shift.isLoading) {
     return (
       <div className="flex h-dvh items-center justify-center">
@@ -404,7 +533,10 @@ function Sale() {
         shiftOpenedAt={shift.data?.openedAt ?? null}
         userName={user?.name}
         openCount={openOrders.data?.length ?? 0}
-        hasShift={!!shift.data}
+        hasShift={selling}
+        onCash={canCharge ? () => router.push("/caja") : undefined}
+        onMovement={canCharge && selling ? () => setMovementOpen(true) : undefined}
+        onAvailability={selling ? () => setAvailabilityOpen(true) : undefined}
         currentLabel={label}
         onOrders={() => setDrawer(true)}
         onFloor={() => setFloorMode({ kind: "open" })}
@@ -432,11 +564,13 @@ function Sale() {
         </div>
       )}
 
-      {!shift.data ? (
+      {view.kind === "none" ? (
         <OpenShiftPanel />
+      ) : !selling ? (
+        <ShiftBlocker view={view} canCharge={canCharge} closedAt={closedAt} />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[1fr_minmax(320px,360px)] lg:grid-cols-[1fr_minmax(360px,420px)]">
-          <MenuPanel menu={menu.data} loading={menu.isLoading} hasOtherItems={hasOtherItems} onPick={pick} />
+          <MenuPanel menu={menu.data} loading={menu.isLoading} hasOtherItems={hasOtherItems} onPick={pick} onLongPress={setQuickProduct} />
           {phone ? (
             <AccountBar order={current} label={label} onOpen={() => setAccountOpen(true)} />
           ) : (
@@ -493,8 +627,22 @@ function Sale() {
         onAssign={assignTable}
       />
 
-      <KitchenTicketDialog ticket={ticket} order={current} onClose={() => setTicket(null)} />
-      <VoidDialog key={`void:${voiding?.id ?? "none"}`} item={voiding} pending={voidItem.isPending} onClose={() => setVoiding(null)} onConfirm={startVoid} />
+      <KitchenTicketDialog
+        ticket={ticket}
+        order={ticketOrder ?? current}
+        onClose={() => {
+          setTicket(null);
+          setTicketOrder(null);
+        }}
+      />
+      <VoidDialog
+        key={`void:${voiding?.id ?? "none"}`}
+        item={voiding}
+        pending={voidItem.isPending}
+        canReturn={!!voiding && !!current && current.channel !== "rappi" && ticketNotStarted(current, voiding)}
+        onClose={() => setVoiding(null)}
+        onConfirm={startVoid}
+      />
       <ReceiptDialog orderId={receiptFor} onClose={() => setReceiptFor(null)} />
       {canCharge && (
         <PaymentDialog
@@ -505,6 +653,7 @@ function Sale() {
           onClosed={(o) => {
             setPaying(false);
             setActive(null);
+            if (needsDeliveryPayout(o)) setPayoutFor(o);
             toast.success(`Cuenta ${orderNo(o.displayNumber)} cerrada`);
           }}
         />
@@ -514,22 +663,34 @@ function Sale() {
         open={cancelling && !!current}
         displayNumber={current?.displayNumber ?? ""}
         pending={cancelOrder.isPending}
-        error={cancelOrder.isError ? mensajeDeError(cancelOrder.error) : null}
+        error={cancelError}
+        needsCode={!!current && cancelNeedsCode(current)}
+        paid={current?.paid ?? 0}
+        canReturn={!!current && notPreparedCandidates(current).length > 0}
+        isRappi={current?.channel === "rappi"}
         onClose={() => setCancelling(false)}
-        onConfirm={(reason) =>
-          current &&
-          cancelOrder.mutate(
-            { orderId: current.id, reason },
-            {
-              onSuccess: () => {
-                toast.success(t.account.cancelled(orderNo(current.displayNumber)));
-                setCancelling(false);
-                setActive(null);
-              },
-            },
-          )
-        }
+        onConfirm={startCancel}
       />
+      <DiscountDialog
+        key={discountOpen ? `discount:${current?.id}` : "discount:none"}
+        open={discountOpen && !!current}
+        total={current?.total ?? 0}
+        pending={applyDiscount.isPending}
+        error={discountError}
+        onClose={() => setDiscountOpen(false)}
+        onConfirm={startDiscount}
+      />
+      <CouponDialog
+        key={couponOpen ? `coupon:${current?.id}` : "coupon:none"}
+        open={couponOpen && !!current}
+        pending={applyCoupon.isPending}
+        error={couponErr}
+        onClose={() => setCouponOpen(false)}
+        onConfirm={startCoupon}
+      />
+      <AvailabilitySheet open={availabilityOpen} onClose={() => setAvailabilityOpen(false)} />
+      <QuickSoldOutDialog key={quickProduct?.id ?? "quick:none"} product={quickProduct} onClose={() => setQuickProduct(null)} />
+      <StaleSoldOutDialog />
       <DeliveryDialog
         key={`delivery:${deliveryOpenCount}`}
         open={delivering}
@@ -541,6 +702,9 @@ function Sale() {
         onConfirm={addDelivery}
       />
       <TotpDialog key={authyOpen ? "authy:open" : "authy:closed"} open={authyOpen} onClose={() => setAuthyOpen(false)} />
+      <StaleOrdersDialog onOpenOrder={(id) => setActive(id)} />
+      <MovementSheet key={movementOpen ? "mv:open" : "mv:closed"} open={movementOpen} shiftId={shift.data?.id} onClose={() => setMovementOpen(false)} />
+      <DeliveryPayoutDialog order={payoutFor} shiftId={shift.data?.id} onClose={() => setPayoutFor(null)} />
       <ManagerAuthDialog />
     </div>
   );

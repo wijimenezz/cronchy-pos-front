@@ -111,3 +111,45 @@ export async function resetAuthy(name: string): Promise<void> {
 export async function revoke(deviceId: string): Promise<void> {
   ok(await api.POST("/api/v1/devices/{id}/revoke", { params: { path: { id: deviceId } } }), "revocar");
 }
+
+/** Deja un producto disponible en la sede (lo usan los recorridos que lo agotan). */
+export async function restockProduct(name: string): Promise<void> {
+  const store = await firstStore();
+  const product = ok(await api.GET("/api/v1/products"), "productos").data.find((p) => p.name === name && !p.archivedAt);
+  if (!product) throw new Error(`No existe el producto ${name}`);
+  ok(
+    await api.PUT("/api/v1/stores/{storeId}/products/{productId}/state", {
+      params: { path: { storeId: store.id, productId: product.id } },
+      body: { isAvailable: true, isVisible: true },
+    }),
+    `reponer ${name}`,
+  );
+}
+
+/**
+ * Cancela las cuentas que la tablet «E2E caja» dejó abiertas y sin pagos (las de las tablets
+ * reales nunca se tocan). El admin actúa directo: no pide el código del encargado.
+ */
+export async function cancelE2eOrders(): Promise<number> {
+  const store = await firstStore();
+  const device = (await devices(store.id)).find((d) => d.name === "E2E caja" && d.kind === "pos");
+  if (!device) return 0;
+  const open = ok(
+    await api.GET("/api/v1/stores/{storeId}/orders", { params: { path: { storeId: store.id }, query: { status: "open", limit: 100 } as never } }),
+    "cuentas abiertas",
+  ).data as { id: string }[];
+  let n = 0;
+  for (const o of open) {
+    const d = ok(await api.GET("/api/v1/orders/{id}", { params: { path: { id: o.id } } }), "cuenta");
+    if (d.deviceId !== device.id || d.paid > 0) continue;
+    ok(
+      await api.POST("/api/v1/orders/{id}/cancel", {
+        params: { path: { id: o.id }, header: { "idempotency-key": crypto.randomUUID() } } as never,
+        body: { reason: "Limpieza de datos de prueba" },
+      }),
+      "cancelar cuenta de prueba",
+    );
+    n++;
+  }
+  return n;
+}

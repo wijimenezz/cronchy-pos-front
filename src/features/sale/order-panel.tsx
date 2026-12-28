@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Bike, CheckCircle2, ChefHat, XCircle, LayoutGrid, Loader2, Minus, Plus, ReceiptText, ShoppingBag, Trash2, Undo2, UtensilsCrossed } from "lucide-react";
+import { AlertTriangle, Bike, CheckCircle2, ChefHat, Gift, MoreHorizontal, Percent, Ticket, XCircle, LayoutGrid, Loader2, Minus, Plus, ReceiptText, ShoppingBag, Trash2, Undo2, UtensilsCrossed } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,6 +12,7 @@ import { duracionCorta, minutosDesde } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { groupByService } from "./service";
 import { orderNo } from "@/lib/order-number";
+import { discountLabel, isGift, moreActions } from "./order-model";
 
 function modifiersSummary(item: OrderItem): { included: string; extras: string[] } {
   const groups = new Map<string, string[]>();
@@ -33,6 +34,7 @@ function modifiersSummary(item: OrderItem): { included: string; extras: string[]
 
 function Line({
   item,
+  gift = false,
   busy,
   onEdit,
   onQuantity,
@@ -41,6 +43,8 @@ function Line({
   onToggleTakeaway,
 }: {
   item: OrderItem;
+  /** La línea regalada por un cupón. */
+  gift?: boolean;
   busy: boolean;
   onEdit: () => void;
   onQuantity: (q: number) => void;
@@ -62,7 +66,14 @@ function Line({
           onClick={onEdit}
           className="min-w-0 flex-1 text-left disabled:cursor-default"
         >
-          <span className={cn("block font-medium leading-snug", voided && "line-through")}>{item.productName}</span>
+          <span className={cn("block font-medium leading-snug", voided && "line-through")}>
+            {item.productName}
+            {gift && (
+              <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 align-middle text-[11px] font-semibold text-success">
+                <Gift className="size-3" /> Regalo
+              </span>
+            )}
+          </span>
           {included && <span className="block text-sm text-muted-foreground">{included}</span>}
           {extras.map((e) => (
             <span key={e} className="block text-sm text-muted-foreground">
@@ -276,9 +287,17 @@ export function OrderPanel({
   onCancel,
   onDelivery,
   onCloseOrder,
+  onDiscount,
+  onCoupon,
+  onRemoveDiscount,
+  onRemoveCoupon,
   canCharge = true,
   className,
 }: {
+  onDiscount: () => void;
+  onCoupon: () => void;
+  onRemoveDiscount: (discountId: string) => void;
+  onRemoveCoupon: () => void;
   /** Solo en una cuenta nueva: mostrador o Rappi (la mesa la da el salón). */
   onChannel: (c: "counter" | "rappi") => void;
   onExternalRef: (code: string) => void;
@@ -313,9 +332,9 @@ export function OrderPanel({
   const incomplete = items.some((i) => i.status !== "voided" && i.missing.length > 0);
   const live = items.some((i) => i.status !== "voided");
   const isRappi = header.channel === "rappi";
-  // Se cancela sin código mientras nada salió a cocina (lo enviado pide código: Fase 4).
-  const nothingSent = items.every((i) => i.status === "pending" || i.status === "voided");
-  const canCancelFree = !!order && nothingSent && !isRappi && order.paid === 0;
+  // «⋯ Más»: descuento (solo la caja principal), cupón (mostrador y mesa) y cancelar.
+  const [moreOpen, setMoreOpen] = useState(false);
+  const more = order ? moreActions(order, canCharge) : null;
   const readyToClose = !!order && live && order.balance <= 0 && pendingCount === 0 && !incomplete;
 
   return (
@@ -411,6 +430,7 @@ export function OrderPanel({
                   <Line
                     key={item.id}
                     item={item}
+                    gift={isGift(order, item)}
                     busy={busyItemId === item.id}
                     onEdit={() => onEditItem(item)}
                     onQuantity={(q) => onQuantity(item, q)}
@@ -429,7 +449,28 @@ export function OrderPanel({
         <footer className="space-y-3 border-t border-dashed border-border bg-muted/30 p-3 pb-safe md:p-4">
           <div className="space-y-1">
             <Row label={t.sale.subtotal} value={order.subtotal} />
-            {order.discountTotal > 0 && <Row label={t.sale.discounts} value={-order.discountTotal} />}
+            {order.discounts.map((d) => (
+              <div key={d.id} className="flex items-center justify-between gap-2 text-sm text-success">
+                <span className="flex min-w-0 items-center gap-1">
+                  <span className="truncate">{discountLabel(d)}</span>
+                  {d.reason && <span className="truncate text-xs text-muted-foreground">· {d.reason}</span>}
+                </span>
+                <span className="flex shrink-0 items-center gap-1">
+                  <span className="tabular-nums">{formatCOP(-d.amount)}</span>
+                  {(d.type === "coupon" || canCharge) && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 text-xs text-muted-foreground"
+                      aria-label={`Quitar ${discountLabel(d)}`}
+                      onClick={() => (d.type === "coupon" ? onRemoveCoupon() : onRemoveDiscount(d.id))}
+                    >
+                      Quitar
+                    </Button>
+                  )}
+                </span>
+              </div>
+            ))}
             <Row label={t.sale.total} value={order.total} strong />
             {order.paid > 0 && (
               <>
@@ -469,10 +510,29 @@ export function OrderPanel({
                 <kbd className="ml-2 hidden rounded border border-primary-foreground/30 px-1.5 text-xs font-normal opacity-70 lg:inline">F2</kbd>
               </Button>
             ))}
-          {canCancelFree && (
-            <Button variant="ghost" className="h-10 w-full text-destructive" onClick={onCancel}>
-              <XCircle /> {t.account.cancel}
-            </Button>
+          {more && (
+            <div>
+              <Button variant="ghost" className="h-10 w-full text-muted-foreground" aria-label="Más opciones de la cuenta" aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)}>
+                <MoreHorizontal /> Más
+              </Button>
+              {moreOpen && (
+                <div className="grid grid-cols-1 gap-2 pt-1 min-[400px]:grid-cols-3">
+                  {more.discount && (
+                    <Button variant="outline" className="h-11" onClick={() => (setMoreOpen(false), onDiscount())}>
+                      <Percent /> Descuento
+                    </Button>
+                  )}
+                  {more.coupon && (
+                    <Button variant="outline" className="h-11" onClick={() => (setMoreOpen(false), onCoupon())}>
+                      <Ticket /> Cupón
+                    </Button>
+                  )}
+                  <Button variant="outline" className="h-11 text-destructive" onClick={() => (setMoreOpen(false), onCancel())}>
+                    <XCircle /> {t.account.cancel}
+                  </Button>
+                </div>
+              )}
+            </div>
           )}
         </footer>
       )}

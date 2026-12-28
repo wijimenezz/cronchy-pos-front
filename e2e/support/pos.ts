@@ -78,3 +78,9 @@ export async function completeRequired(page: Page, product: string) {
 export const FRAPPE = { choices: ["Normal", "Entera"] };
 
 export const panel = (page: Page) => page.locator("aside").last();
+
+/** «⋯ Más» → «Cancelar cuenta» (abre el diálogo de cancelar). */
+export async function openCancel(page: Page) {
+  await panel(page).getByRole("button", { name: "Más opciones de la cuenta" }).click();
+  await panel(page).getByRole("button", { name: "Cancelar cuenta" }).click();
+}

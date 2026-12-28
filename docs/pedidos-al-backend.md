@@ -19,3 +19,15 @@ Los admins sin rol en la sede, pero que pueden autorizar, también deberían apa
 **Seguridad.** Son datos que la tablet ya puede pedir con su credencial. No exponen secretos: solo si la persona tiene un método activo, no el método en sí.
 
 **Qué hace el front mientras tanto.** `authorizers()` en `src/features/manager-auth/manager-auth.tsx` ya filtra por esos campos si vienen. Si no vienen, muestra a todos. Al llegar el cambio, basta con regenerar el contrato (`npm run openapi:export` en el backend y `pnpm api:types` aquí).
+
+## 2. `GET /stores/{storeId}/cash-shifts`: aceptar la autorización del encargado
+
+**Pedido el:** 2026-12-27 (Fase 3b, historial de caja).
+
+**Qué falta.** La ruta pide sesión de encargado (`storeScope(db, 'manager')`). Con la sesión del cajero responde `403`, y no acepta el header `Manager-Authorization` como sí lo hacen `summary` y `payments`.
+
+**Por qué importa.** La tablet queda con el cajero logueado (BR-CASH-006: «sin cambiar de sesión»). Para ver el historial, el encargado tiene que bloquear y entrar con su PIN, a diferencia de ver el resumen de un turno, que se autoriza con su código.
+
+**Qué agregar.** Aceptar `Manager-Authorization` en ese GET, con el mismo validador y la misma auditoría que `summary`.
+
+**Qué hace el front mientras tanto.** Si responde 403, el Historial muestra «El historial de caja lo ve el encargado: entra con su PIN».

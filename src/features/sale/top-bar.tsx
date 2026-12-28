@@ -1,6 +1,6 @@
 "use client";
 
-import { Clock, LayoutGrid, Lock, Menu, Plus, Receipt, Wifi, WifiOff, ShieldCheck } from "lucide-react";
+import { Clock, LayoutGrid, Lock, Menu, Plus, Receipt, Wifi, WifiOff, ShieldCheck, Wallet, ArrowLeftRight, PackageX } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -126,6 +126,12 @@ type TopBarProps = {
   onLock: () => void;
   /** Solo para encargado o admin: vincular Authy. */
   onAccount?: () => void;
+  /** Pantalla Caja (perfil principal). */
+  onCash?: () => void;
+  /** «Registrar movimiento» sin salir de la venta. */
+  onMovement?: () => void;
+  /** «Qué hay hoy»: agotar productos y opciones. */
+  onAvailability?: () => void;
 };
 
 function OnlineBadge() {
@@ -191,6 +197,21 @@ function PhoneTopBar(p: TopBarProps) {
                 </Button>
               </>
             )}
+            {p.onAvailability && (
+              <Button variant="ghost" className="h-12 justify-start gap-3 text-base" onClick={run(p.onAvailability)}>
+                <PackageX /> Qué hay hoy
+              </Button>
+            )}
+            {p.onMovement && (
+              <Button variant="ghost" className="h-12 justify-start gap-3 text-base" onClick={run(p.onMovement)}>
+                <ArrowLeftRight /> Registrar movimiento
+              </Button>
+            )}
+            {p.onCash && (
+              <Button variant="ghost" className="h-12 justify-start gap-3 text-base" onClick={run(p.onCash)}>
+                <Wallet /> {t.cash.title}
+              </Button>
+            )}
             {p.onAccount && (
               <Button variant="ghost" className="h-12 justify-start gap-3 text-base" onClick={run(p.onAccount)}>
                 <ShieldCheck /> {t.authy.menu}
@@ -241,6 +262,21 @@ export function TopBar(p: TopBarProps) {
 
       <OnlineBadge />
       <span className="hidden text-sm text-muted-foreground lg:inline">{p.userName}</span>
+      {p.onAvailability && (
+        <Button variant="outline" className="h-11" onClick={p.onAvailability} aria-label="Qué hay hoy">
+          <PackageX /> <span className="hidden xl:inline">Qué hay hoy</span>
+        </Button>
+      )}
+      {p.onMovement && (
+        <Button variant="outline" className="h-11" onClick={p.onMovement} aria-label="Registrar movimiento">
+          <ArrowLeftRight /> <span className="hidden xl:inline">Movimiento</span>
+        </Button>
+      )}
+      {p.onCash && (
+        <Button variant="outline" className="h-11" onClick={p.onCash}>
+          <Wallet /> {t.cash.title}
+        </Button>
+      )}
       {p.onAccount && (
         <Button variant="outline" className="h-11" onClick={p.onAccount} aria-label={t.authy.menu}>
           <ShieldCheck /> <span className="hidden lg:inline">Authy</span>

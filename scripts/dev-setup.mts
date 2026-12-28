@@ -172,8 +172,18 @@ async function main() {
   //    precio $0 solo en mostrador, en todas las sedes. Repetible: reutiliza por nombre.
   await ensureDeliveryProduct(stores.map((s) => s.id));
 
+  // 4b) Categoría de GASTO «Domicilios»: con ella se le paga la tarifa al domiciliario (BR-DELIVERY-017).
+  const expenseCats = ok(await api.GET("/api/v1/expense-categories"), "Listar categorías de gasto").data;
+  if (!expenseCats.some((c) => c.name === "Domicilios")) {
+    ok(await api.POST("/api/v1/expense-categories", { body: { name: "Domicilios" } }), "Crear categoría de gasto Domicilios");
+    console.log("Categoría de gasto «Domicilios» creada.");
+  }
+
   // 5) Frappes individuales, con la ficha del «Frappe» menos el sabor.
   await ensureFrappes();
+
+  // 5b) Cupones de prueba (Fase 4). En producción se crean en el admin.
+  await ensureCoupons();
 
   // 6) Tablets: crear o reutilizar por nombre; código de vinculación si hace falta
   const devices = ok(
@@ -270,6 +280,29 @@ async function ensureDeliveryProduct(storeIds: string[]) {
 }
 
 type Section = NonNullable<paths["/api/v1/products/{id}/modifiers"]["put"]["requestBody"]>["content"]["application/json"]["sections"][number];
+
+/**
+ * Cupones de prueba, repetibles (se reconocen por el código):
+ * PRUEBA10 (10 %), PRUEBA5000 ($5.000 con mínimo $20.000) y CHURROGRATIS (un acompañante gratis).
+ */
+async function ensureCoupons() {
+  const existing = ok(await api.GET("/api/v1/coupons"), "Listar cupones").data;
+  const has = (code: string) => existing.some((c) => c.code.toLowerCase() === code.toLowerCase());
+  const products = ok(await api.GET("/api/v1/products"), "Listar productos").data.filter((p) => !p.archivedAt);
+  const side =
+    products.find((p) => !p.soldAlone && /churro/i.test(p.name)) ?? products.find((p) => !p.soldAlone);
+  const coupons = [
+    { code: "PRUEBA10", discountType: "percent" as const, percentBps: 1000, productScope: "all" as const },
+    { code: "PRUEBA5000", discountType: "fixed" as const, fixedAmount: 5000, minSubtotal: 20000 },
+    ...(side ? [{ code: "CHURROGRATIS", discountType: "free_product" as const, freeProductId: side.id, freeQuantity: 1 }] : []),
+  ];
+  for (const c of coupons) {
+    if (has(c.code)) continue;
+    ok(await api.POST("/api/v1/coupons", { body: c as never }), `Crear cupón ${c.code}`);
+    console.log(`Cupón ${c.code} creado.`);
+  }
+  if (!side) console.log("Sin acompañantes en la carta: no se creó CHURROGRATIS.");
+}
 
 async function productDetail(id: string) {
   return ok(await api.GET("/api/v1/products/{id}", { params: { path: { id } } }), "Detalle de producto");

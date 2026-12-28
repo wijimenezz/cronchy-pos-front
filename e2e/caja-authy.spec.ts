@@ -1,11 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
-import { adminLogin, CASHIER, MANAGER, resetAuthy } from "./support/admin-api";
+import { adminLogin, cancelE2eOrders, CASHIER, MANAGER, resetAuthy } from "./support/admin-api";
 import { addProduct, FRAPPE, openSaleAsCashier, panel, switchPerson } from "./support/pos";
 import { nextTotp } from "./support/totp";
 
 test.beforeAll(async () => {
   await adminLogin();
   await resetAuthy(MANAGER.name);
+});
+
+// Las cuentas anuladas por completo quedan abiertas: se cancelan al final.
+test.afterAll(async () => {
+  await adminLogin();
+  await cancelE2eOrders();
 });
 
 async function typeOnNumpad(scope: ReturnType<Page["getByRole"]>, digits: string) {
@@ -21,6 +27,9 @@ async function startVoid(page: Page) {
   await account.getByRole("button", { name: "Anular" }).first().click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "El cliente cambió de opinión" }).click();
+  // Sin pantalla de cocina la comanda sigue sin empezar: se pregunta si ya se preparó.
+  const prepared = dialog.getByRole("radio", { name: /Sí, ya lo preparó/ });
+  if (await prepared.isVisible()) await prepared.click();
   await dialog.getByRole("button", { name: "Anular", exact: true }).click();
   const auth = page.getByRole("dialog", { name: /Autorización del encargado/ });
   await expect(auth).toBeVisible();

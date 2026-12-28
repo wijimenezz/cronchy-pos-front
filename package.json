@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test",
+    "test:e2e": "playwright test --project=pos",
+    "test:e2e:caja": "playwright test --project=caja",
     "dev:setup": "node --env-file-if-exists=.env.local scripts/dev-setup.mts",
     "dev:reset-authy": "node --env-file-if-exists=.env.local scripts/dev-setup.mts --reset-authy",
     "api:types": "node scripts/fix-openapi.mjs && openapi-typescript src/lib/api/openapi.json -o src/lib/api/schema.d.ts"
