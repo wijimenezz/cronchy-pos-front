@@ -25,6 +25,14 @@ import {
   useVoidItem,
 } from "@/features/pos/api";
 import { useStoreEvents } from "@/features/pos/realtime";
+import {
+  canAuthorizeHere,
+  isAuthyReminderSnoozed,
+  needsAuthyReminder,
+  snoozeAuthyReminder,
+  useMe,
+} from "@/features/account/api";
+import { TotpDialog } from "@/features/account/totp-dialog";
 import { StageGate } from "@/features/pos/guard";
 import { usePosUi } from "@/features/pos/ui-store";
 import { KitchenTicketDialog, ReceiptDialog, VoidDialog } from "@/features/sale/dialogs";
@@ -101,6 +109,8 @@ function Sale() {
   const [paying, setPaying] = useState(false);
   const [receiptFor, setReceiptFor] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [authyOpen, setAuthyOpen] = useState(false);
+  const [authySnoozed, setAuthySnoozed] = useState(false);
   const [delivering, setDelivering] = useState(false);
   // Sube en cada apertura: el diálogo arranca limpio sin reiniciarse si la cuenta termina de cargar.
   const [deliveryOpenCount, setDeliveryOpenCount] = useState(0);
@@ -108,6 +118,13 @@ function Sale() {
   const [deliveryError, setDeliveryError] = useState<string | null>(null);
 
   useStoreEvents();
+
+  // Authy: el encargado o admin lo vincula desde aquí; si no lo tiene, se le avisa al entrar.
+  const me = useMe();
+  const storeIdHere = useSessionStore((s) => s.device?.storeId);
+  const isAuthorizer = canAuthorizeHere(me.data, storeIdHere);
+  const showAuthyReminder =
+    !!user && needsAuthyReminder(me.data, storeIdHere) && !authySnoozed && !isAuthyReminderSnoozed(user.id);
 
   const lock = useCallback(() => void logout(), []);
   useIdleLock(POS_CONFIG.idleLockMinutes, lock);
@@ -393,7 +410,27 @@ function Sale() {
         onFloor={() => setFloorMode({ kind: "open" })}
         onNew={() => setActive(null)}
         onLock={lock}
+        onAccount={isAuthorizer ? () => setAuthyOpen(true) : undefined}
       />
+
+      {showAuthyReminder && (
+        <div role="status" className="flex flex-wrap items-center gap-3 border-b border-border bg-info-soft px-4 py-2 text-sm text-info">
+          <span className="flex-1">{t.authy.reminder}</span>
+          <Button size="sm" onClick={() => setAuthyOpen(true)}>
+            {t.authy.reminderAction}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              if (user) snoozeAuthyReminder(user.id);
+              setAuthySnoozed(true);
+            }}
+          >
+            {t.authy.later}
+          </Button>
+        </div>
+      )}
 
       {!shift.data ? (
         <OpenShiftPanel />
@@ -503,6 +540,7 @@ function Sale() {
         onClose={() => setDelivering(false)}
         onConfirm={addDelivery}
       />
+      <TotpDialog key={authyOpen ? "authy:open" : "authy:closed"} open={authyOpen} onClose={() => setAuthyOpen(false)} />
       <ManagerAuthDialog />
     </div>
   );

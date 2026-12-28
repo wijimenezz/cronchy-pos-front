@@ -1,16 +1,31 @@
 import { expect, type Page } from "@playwright/test";
 import { CASHIER, e2eDevice } from "./admin-api";
 
+type Person = { name: string; pin: string };
+
 export async function pair(page: Page, code: string) {
   await page.goto("/vincular");
   await page.getByPlaceholder("XXXX-XXXX").fill(code.replace("-", ""));
   await page.getByRole("button", { name: "Vincular" }).click();
 }
 
-export async function enterWithPin(page: Page) {
-  await page.getByRole("button", { name: new RegExp(CASHIER.name, "i") }).click();
-  for (const digit of CASHIER.pin) await page.getByRole("button", { name: digit, exact: true }).click();
+export async function enterWithPin(page: Page, person: Person = CASHIER) {
+  await page.getByRole("button", { name: new RegExp(person.name, "i") }).click();
+  for (const digit of person.pin) await page.getByRole("button", { name: digit, exact: true }).click();
   await page.getByRole("button", { name: "Entrar" }).click();
+}
+
+/** Bloquear y entrar con otra persona en la misma tablet. */
+export async function switchPerson(page: Page, person: Person) {
+  await page.getByRole("button", { name: /Bloquear/ }).click();
+  await expect(page).toHaveURL(/\/entrar/);
+  // La pantalla recuerda a la última persona y pide su PIN: primero «Cambiar persona».
+  const change = page.getByRole("button", { name: "Cambiar persona" });
+  const list = page.getByRole("button", { name: new RegExp(person.name, "i") });
+  await expect(change.or(list).first()).toBeVisible();
+  if (await change.isVisible()) await change.click();
+  await enterWithPin(page, person);
+  await expect(page).toHaveURL(/\/venta/);
 }
 
 /** Tablet E2E como caja principal, con el cajero adentro y el turno abierto. */

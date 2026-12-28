@@ -13,6 +13,7 @@ try {
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000";
 export const CASHIER = { name: "Cajero Prueba", pin: "4826" };
+export const MANAGER = { name: "Encargado Prueba", pin: "7391" };
 
 let token = "";
 const api = createClient<paths>({
@@ -97,6 +98,14 @@ export async function createTable(): Promise<string> {
     "crear mesa",
   );
   return name;
+}
+
+/** Borra el Authy de una persona (como el admin cuando cambió de celular). */
+export async function resetAuthy(name: string): Promise<void> {
+  const users = ok(await api.GET("/api/v1/users", { params: { query: { limit: 100 } } }), "personal").data;
+  const person = users.find((u) => u.name === name);
+  if (!person) throw new Error(`No existe «${name}»: corre pnpm dev:setup`);
+  ok(await api.DELETE("/api/v1/users/{id}/totp", { params: { path: { id: person.id } } }), "resetear Authy");
 }
 
 export async function revoke(deviceId: string): Promise<void> {

@@ -1,6 +1,6 @@
 "use client";
 
-import { Clock, LayoutGrid, Lock, Menu, Plus, Receipt, Wifi, WifiOff } from "lucide-react";
+import { Clock, LayoutGrid, Lock, Menu, Plus, Receipt, Wifi, WifiOff, ShieldCheck } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -124,6 +124,8 @@ type TopBarProps = {
   onFloor: () => void;
   onNew: () => void;
   onLock: () => void;
+  /** Solo para encargado o admin: vincular Authy. */
+  onAccount?: () => void;
 };
 
 function OnlineBadge() {
@@ -189,6 +191,11 @@ function PhoneTopBar(p: TopBarProps) {
                 </Button>
               </>
             )}
+            {p.onAccount && (
+              <Button variant="ghost" className="h-12 justify-start gap-3 text-base" onClick={run(p.onAccount)}>
+                <ShieldCheck /> {t.authy.menu}
+              </Button>
+            )}
           </nav>
           <div className="border-t border-border p-3 pb-safe">
             <Button variant="outline" className="h-12 w-full gap-2 text-base" onClick={run(p.onLock)}>
@@ -234,6 +241,11 @@ export function TopBar(p: TopBarProps) {
 
       <OnlineBadge />
       <span className="hidden text-sm text-muted-foreground lg:inline">{p.userName}</span>
+      {p.onAccount && (
+        <Button variant="outline" className="h-11" onClick={p.onAccount} aria-label={t.authy.menu}>
+          <ShieldCheck /> <span className="hidden lg:inline">Authy</span>
+        </Button>
+      )}
       <Button variant="outline" className="h-11" onClick={p.onLock} aria-label={t.app.lock}>
         <Lock /> <span className="hidden lg:inline">{t.app.lock}</span>
       </Button>

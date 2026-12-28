@@ -3,6 +3,9 @@
  *
  *   pnpm dev:setup                 # crea lo que falte y muestra los códigos de vinculación
  *   pnpm dev:setup --nuevos-codigos   # además, códigos nuevos para las tablets ya vinculadas
+ *   pnpm dev:reset-authy              # borra el Authy de «Encargado Prueba» para volver a vincularlo
+ *   node --env-file-if-exists=.env.local scripts/dev-setup.mts --reset-authy "Otro Nombre"
+ *   (con pnpm en Windows un nombre con espacios se parte; por eso el atajo usa el de prueba)
  *
  * Se corre después de cada `npm run db:reset` del backend (los seeds no traen credenciales).
  * Es repetible: reutiliza lo que ya existe por nombre, sin duplicar.
@@ -18,6 +21,10 @@ import type { paths } from "../src/lib/api/schema";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000";
 const NEW_CODES = process.argv.includes("--nuevos-codigos");
+const RESET_AUTHY = (() => {
+  const i = process.argv.indexOf("--reset-authy");
+  return i >= 0 ? (process.argv[i + 1] ?? "Encargado Prueba") : null;
+})();
 
 type Role = "cashier" | "manager";
 const STAFF: { name: string; role: Role; pin: string }[] = [
@@ -111,6 +118,17 @@ async function main() {
     password = next;
     await login(email, password);
     console.log("• Contraseña temporal cambiada. Pon DEV_ADMIN_PASSWORD = DEV_ADMIN_NEW_PASSWORD en .env.local.");
+  }
+
+  // 1b) Solo resetear el Authy de una persona (el admin lo hace cuando cambió de celular).
+  if (RESET_AUTHY !== null) {
+    if (!RESET_AUTHY) fail('Falta el nombre: pnpm dev:setup --reset-authy "Encargado Prueba"');
+    const all = ok(await api.GET("/api/v1/users", { params: { query: { limit: 100 } } }), "Listar personal").data;
+    const person = all.find((u) => u.name === RESET_AUTHY);
+    if (!person) fail(`No existe «${RESET_AUTHY}».`);
+    ok(await api.DELETE("/api/v1/users/{id}/totp", { params: { path: { id: person.id } } }), "Resetear Authy");
+    console.log(`\nAuthy de «${RESET_AUTHY}» reseteado: puede volver a vincularlo desde el POS.\n`);
+    return;
   }
 
   // 2) Sede
