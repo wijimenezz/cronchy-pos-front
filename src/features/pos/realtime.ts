@@ -20,6 +20,8 @@ export function invalidateFor(qc: QueryClient, event: StoreEvent): void {
   const touchOrder = () => {
     if (orderId) qc.invalidateQueries({ queryKey: keys.order(orderId) });
     qc.invalidateQueries({ queryKey: keys.openOrders });
+    // El tablero de pedidos web (Fase 5): pedidos, pagos, domicilios y comandas lo cambian.
+    qc.invalidateQueries({ queryKey: ["web-orders"] });
   };
 
   if (type === "reset") {
@@ -47,7 +49,8 @@ export function invalidateFor(qc: QueryClient, event: StoreEvent): void {
     qc.invalidateQueries({ queryKey: ["menu"] });
     return;
   }
-  if (type === "store.online_orders_paused") {
+  // La web pausada o reanudada, y el tiempo estimado.
+  if (type.startsWith("store.")) {
     qc.invalidateQueries({ queryKey: keys.store });
   }
 }

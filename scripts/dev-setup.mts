@@ -3,6 +3,9 @@
  *
  *   pnpm dev:setup                 # crea lo que falte y muestra los códigos de vinculación
  *   pnpm dev:setup --nuevos-codigos   # además, códigos nuevos para las tablets ya vinculadas
+ *   pnpm dev:reset-authy              # borra el Authy de «Encargado Prueba» para volver a vincularlo
+ *   node --env-file-if-exists=.env.local scripts/dev-setup.mts --reset-authy "Otro Nombre"
+ *   (con pnpm en Windows un nombre con espacios se parte; por eso el atajo usa el de prueba)
  *
  * Se corre después de cada `npm run db:reset` del backend (los seeds no traen credenciales).
  * Es repetible: reutiliza lo que ya existe por nombre, sin duplicar.
@@ -18,6 +21,10 @@ import type { paths } from "../src/lib/api/schema";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000";
 const NEW_CODES = process.argv.includes("--nuevos-codigos");
+const RESET_AUTHY = (() => {
+  const i = process.argv.indexOf("--reset-authy");
+  return i >= 0 ? (process.argv[i + 1] ?? "Encargado Prueba") : null;
+})();
 
 type Role = "cashier" | "manager";
 const STAFF: { name: string; role: Role; pin: string }[] = [
@@ -113,6 +120,17 @@ async function main() {
     console.log("• Contraseña temporal cambiada. Pon DEV_ADMIN_PASSWORD = DEV_ADMIN_NEW_PASSWORD en .env.local.");
   }
 
+  // 1b) Solo resetear el Authy de una persona (el admin lo hace cuando cambió de celular).
+  if (RESET_AUTHY !== null) {
+    if (!RESET_AUTHY) fail('Falta el nombre: pnpm dev:setup --reset-authy "Encargado Prueba"');
+    const all = ok(await api.GET("/api/v1/users", { params: { query: { limit: 100 } } }), "Listar personal").data;
+    const person = all.find((u) => u.name === RESET_AUTHY);
+    if (!person) fail(`No existe «${RESET_AUTHY}».`);
+    ok(await api.DELETE("/api/v1/users/{id}/totp", { params: { path: { id: person.id } } }), "Resetear Authy");
+    console.log(`\nAuthy de «${RESET_AUTHY}» reseteado: puede volver a vincularlo desde el POS.\n`);
+    return;
+  }
+
   // 2) Sede
   const stores = ok(await api.GET("/api/v1/stores"), "Listar sedes").data;
   const slug = process.env.DEV_STORE_SLUG;
@@ -154,8 +172,22 @@ async function main() {
   //    precio $0 solo en mostrador, en todas las sedes. Repetible: reutiliza por nombre.
   await ensureDeliveryProduct(stores.map((s) => s.id));
 
+  // 4b) Categoría de GASTO «Domicilios»: con ella se le paga la tarifa al domiciliario (BR-DELIVERY-017).
+  const expenseCats = ok(await api.GET("/api/v1/expense-categories"), "Listar categorías de gasto").data;
+  if (!expenseCats.some((c) => c.name === "Domicilios")) {
+    ok(await api.POST("/api/v1/expense-categories", { body: { name: "Domicilios" } }), "Crear categoría de gasto Domicilios");
+    console.log("Categoría de gasto «Domicilios» creada.");
+  }
+
   // 5) Frappes individuales, con la ficha del «Frappe» menos el sabor.
   await ensureFrappes();
+
+  // 5b) Cupones de prueba (Fase 4). En producción se crean en el admin.
+  await ensureCoupons();
+
+  // 5c) Solo desarrollo: el domiciliario de prueba con TU número (DEV_TEST_PHONE en .env.local), para ver
+  //     en WhatsApp el mensaje que le llega. En producción los domiciliarios se manejan desde el admin.
+  await ensureTestCourierPhone();
 
   // 6) Tablets: crear o reutilizar por nombre; código de vinculación si hace falta
   const devices = ok(
@@ -252,6 +284,40 @@ async function ensureDeliveryProduct(storeIds: string[]) {
 }
 
 type Section = NonNullable<paths["/api/v1/products/{id}/modifiers"]["put"]["requestBody"]>["content"]["application/json"]["sections"][number];
+
+/**
+ * Cupones de prueba, repetibles (se reconocen por el código):
+ * PRUEBA10 (10 %), PRUEBA5000 ($5.000 con mínimo $20.000) y CHURROGRATIS (un acompañante gratis).
+ */
+async function ensureCoupons() {
+  const existing = ok(await api.GET("/api/v1/coupons"), "Listar cupones").data;
+  const has = (code: string) => existing.some((c) => c.code.toLowerCase() === code.toLowerCase());
+  const products = ok(await api.GET("/api/v1/products"), "Listar productos").data.filter((p) => !p.archivedAt);
+  const side =
+    products.find((p) => !p.soldAlone && /churro/i.test(p.name)) ?? products.find((p) => !p.soldAlone);
+  const coupons = [
+    { code: "PRUEBA10", discountType: "percent" as const, percentBps: 1000, productScope: "all" as const },
+    { code: "PRUEBA5000", discountType: "fixed" as const, fixedAmount: 5000, minSubtotal: 20000 },
+    ...(side ? [{ code: "CHURROGRATIS", discountType: "free_product" as const, freeProductId: side.id, freeQuantity: 1 }] : []),
+  ];
+  for (const c of coupons) {
+    if (has(c.code)) continue;
+    ok(await api.POST("/api/v1/coupons", { body: c as never }), `Crear cupón ${c.code}`);
+    console.log(`Cupón ${c.code} creado.`);
+  }
+  if (!side) console.log("Sin acompañantes en la carta: no se creó CHURROGRATIS.");
+}
+
+async function ensureTestCourierPhone() {
+  const phone = process.env.DEV_TEST_PHONE?.trim();
+  if (!phone) return;
+  const contacts = ok(await api.GET("/api/v1/delivery-contacts"), "Listar domiciliarios").data;
+  const test = contacts.find((c) => c.name === "Domicilios de prueba");
+  if (!test) return console.log("No existe el domiciliario «Domicilios de prueba»: no se cambió ningún teléfono.");
+  if (test.phone.replace(/\D/g, "").endsWith(phone.replace(/\D/g, ""))) return;
+  ok(await api.PATCH("/api/v1/delivery-contacts/{id}", { params: { path: { id: test.id } }, body: { phone } }), "Teléfono del domiciliario de prueba");
+  console.log("Domiciliario «Domicilios de prueba» con tu número (DEV_TEST_PHONE).");
+}
 
 async function productDetail(id: string) {
   return ok(await api.GET("/api/v1/products/{id}", { params: { path: { id } } }), "Detalle de producto");

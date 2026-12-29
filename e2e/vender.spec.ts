@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { adminLogin, createTable } from "./support/admin-api";
-import { addProduct, completeRequired, FRAPPE, openSaleAsCashier, optionsPanel, panel } from "./support/pos";
+import { addProduct, completeRequired, FRAPPE, openSaleAsCashier, optionsPanel, panel, openCancel } from "./support/pos";
 
 test.beforeAll(adminLogin);
 
@@ -76,7 +76,7 @@ test("domicilio por WhatsApp: nombre, todo para llevar y la tarifa", async ({ pa
   await expect(account.getByText("PARA LLEVAR").first()).toBeVisible();
 
   // Limpieza: nada se envió, así que se cancela sin código y no queda abierta.
-  await account.getByRole("button", { name: "Cancelar cuenta" }).click();
+  await openCancel(page);
   await page.getByRole("dialog").getByRole("button", { name: "Cuenta abierta por error" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Cancelar cuenta" }).click();
   await expect(page.getByText(/Cuenta #.* cancelada/)).toBeVisible();
@@ -95,7 +95,7 @@ test("domicilio en efectivo contra entrega: sin la línea de tarifa", async ({ p
   await expect(account.getByText("Domicilio", { exact: true })).toHaveCount(0);
   await expect(account.getByText("PARA LLEVAR").first()).toBeVisible();
 
-  await account.getByRole("button", { name: "Cancelar cuenta" }).click();
+  await openCancel(page);
   await page.getByRole("dialog").getByRole("button", { name: "Cuenta abierta por error" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Cancelar cuenta" }).click();
   await expect(page.getByText(/Cuenta #.* cancelada/)).toBeVisible();
@@ -109,7 +109,7 @@ test("frappe: abre el modal con nivel de dulce, leche y notas", async ({ page })
   await expect(account.getByText(/Deslactosada/)).toBeVisible();
   await expect(account.getByText(/sin hielo/)).toBeVisible();
 
-  await account.getByRole("button", { name: "Cancelar cuenta" }).click();
+  await openCancel(page);
   await page.getByRole("dialog").getByRole("button", { name: "Cuenta abierta por error" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Cancelar cuenta" }).click();
   await expect(page.getByText(/Cuenta #.* cancelada/)).toBeVisible();
@@ -143,6 +143,15 @@ test("toma rápida en mesa: anotar tres productos seguidos y completar después"
   await expect(panel(page).getByText(/Falta:/)).toHaveCount(0);
   await panel(page).getByRole("button", { name: /Enviar a cocina/ }).click();
   await page.getByRole("button", { name: "Ahora no" }).click();
+
+  // Cobrar y cerrar: el recorrido no deja la mesa abierta.
+  await panel(page).getByRole("button", { name: /^Cobrar/ }).click();
+  const pay = page.getByRole("dialog");
+  await pay.getByRole("button", { name: "Efectivo" }).click();
+  await pay.getByRole("button", { name: "Exacto" }).click();
+  await pay.getByRole("button", { name: /^Cobrar \$/ }).click();
+  await pay.getByRole("button", { name: "Cerrar cuenta" }).click();
+  await expect(page.getByText(/Cuenta #.* cerrada/)).toBeVisible();
 });
 
 test("rappi: abrir con código, sin cocina, cobrar con Rappi y cerrar", async ({ page }) => {
@@ -164,8 +173,7 @@ test("rappi: abrir con código, sin cocina, cobrar con Rappi y cerrar", async ({
 
 test("cancelar una cuenta que no envió nada, sin código", async ({ page }) => {
   await addProduct(page, "Frappe de Sandia Limon", FRAPPE);
-  const account = panel(page);
-  await account.getByRole("button", { name: "Cancelar cuenta" }).click();
+  await openCancel(page);
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Cuenta abierta por error" }).click();
   await dialog.getByRole("button", { name: "Cancelar cuenta" }).click();

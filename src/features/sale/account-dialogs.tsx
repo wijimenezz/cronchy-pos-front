@@ -10,13 +10,24 @@ import type { MenuProduct } from "@/lib/api/types";
 import { formatCOP } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { orderNo } from "@/lib/order-number";
+import { PreparedQuestion } from "./dialogs";
 
-/** Cancelar una cuenta que no envió nada a cocina: solo el motivo, sin código (BR-ORDER-008). */
+export type CancelChoice = { reason: string; notPrepared?: boolean; leftStore?: boolean };
+
+/**
+ * Cancelar la cuenta (BR-ORDER-008). Sin nada enviado ni pagos: solo el motivo. Con algo enviado
+ * o con pagos: lo autoriza el encargado; si la comanda no se empezó, se pregunta si cocina ya lo
+ * preparó; con pagos, avisa que quedan en devoluciones pendientes. En Rappi: ¿ya salió de la tienda?
+ */
 export function CancelOrderDialog({
   open,
   displayNumber,
   pending,
   error,
+  needsCode = false,
+  paid = 0,
+  canReturn = false,
+  isRappi = false,
   onClose,
   onConfirm,
 }: {
@@ -24,11 +35,20 @@ export function CancelOrderDialog({
   displayNumber: string;
   pending: boolean;
   error: string | null;
+  needsCode?: boolean;
+  /** Lo cobrado: queda en devoluciones pendientes. */
+  paid?: number;
+  /** Hay ítems enviados cuya comanda no se empezó. */
+  canReturn?: boolean;
+  isRappi?: boolean;
   onClose: () => void;
-  onConfirm: (reason: string) => void;
+  onConfirm: (choice: CancelChoice) => void;
 }) {
   const [reason, setReason] = useState("");
+  const [notPrepared, setNotPrepared] = useState<boolean | null>(null);
+  const [leftStore, setLeftStore] = useState<boolean | null>(null);
   if (!open) return null;
+  const ready = !!reason && (!canReturn || notPrepared !== null) && (!isRappi || leftStore !== null);
   return (
     <Dialog open onOpenChange={(o) => !o && !pending && onClose()}>
       <DialogContent className="sm:max-w-lg">
@@ -36,7 +56,7 @@ export function CancelOrderDialog({
           <DialogTitle>
             {t.account.cancelTitle} {orderNo(displayNumber)}
           </DialogTitle>
-          <DialogDescription>{t.account.cancelHint}</DialogDescription>
+          <DialogDescription>{needsCode ? "Lo autoriza el encargado con su código." : t.account.cancelHint}</DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-2 gap-2">
           {t.account.cancelReasons.map((r) => (
@@ -52,12 +72,54 @@ export function CancelOrderDialog({
             </button>
           ))}
         </div>
+        {canReturn && <PreparedQuestion value={notPrepared} onChange={setNotPrepared} />}
+        {isRappi && (
+          <div className="space-y-2">
+            <p className="text-sm font-medium">¿El pedido ya salió de la tienda?</p>
+            <div role="radiogroup" aria-label="¿El pedido ya salió de la tienda?" className="grid grid-cols-2 gap-2">
+              {[
+                { v: true, label: "Sí, ya salió" },
+                { v: false, label: "No, sigue aquí" },
+              ].map((o) => (
+                <button
+                  key={o.label}
+                  type="button"
+                  role="radio"
+                  aria-checked={leftStore === o.v}
+                  onClick={() => setLeftStore(o.v)}
+                  className={cn(
+                    "min-h-12 rounded-lg border px-3 py-2 text-left text-sm",
+                    leftStore === o.v ? "border-primary bg-primary-soft font-medium" : "border-border bg-card",
+                  )}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {paid > 0 && !isRappi && (
+          <p role="alert" className="rounded-md bg-warning-soft px-3 py-2 text-sm text-warning">
+            Tiene {formatCOP(paid)} cobrados: quedarán en devoluciones pendientes.
+          </p>
+        )}
         {error && <p className="text-sm text-destructive">{error}</p>}
         <DialogFooter>
           <Button variant="ghost" onClick={onClose} disabled={pending}>
             {t.account.keep}
           </Button>
-          <Button variant="destructive" className="h-11" disabled={!reason || pending} onClick={() => onConfirm(reason)}>
+          <Button
+            variant="destructive"
+            className="h-11"
+            disabled={!ready || pending}
+            onClick={() =>
+              onConfirm({
+                reason,
+                ...(canReturn && notPrepared ? { notPrepared: true } : {}),
+                ...(isRappi && leftStore !== null ? { leftStore } : {}),
+              })
+            }
+          >
             {pending && <Loader2 className="animate-spin" />}
             {t.account.cancelConfirm}
           </Button>

@@ -13,7 +13,8 @@ export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false,
   workers: 1, // comparten la base local
-  retries: 0,
+  // Un reintento: la API local limita los logins seguidos (429) y un recorrido largo puede chocar con eso.
+  retries: 1,
   reporter: [["list"]],
   use: {
     baseURL: "http://localhost:3001",
@@ -21,6 +22,12 @@ export default defineConfig({
     ...devices["Desktop Chrome"],
     viewport: { width: 1280, height: 800 },
   },
+  // El arqueo CIERRA el turno del día (un turno por jornada): después ya no se puede vender hoy.
+  // Por eso va en su propio proyecto y se corre aparte: `pnpm test:e2e:caja`.
+  projects: [
+    { name: "pos", testIgnore: /caja-arqueo\.spec\.ts/ },
+    { name: "caja", testMatch: /caja-arqueo\.spec\.ts/ },
+  ],
   webServer: {
     command: "pnpm dev",
     url: "http://localhost:3001",

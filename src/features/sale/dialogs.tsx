@@ -91,20 +91,54 @@ export function ReceiptDialog({ orderId, onClose }: { orderId: string | null; on
 }
 
 /** Anular un producto ya enviado: motivo + cantidad. La autorización la pide `withManagerAuth`. */
+/** «¿Cocina ya lo preparó?»: si no, vuelve al inventario; si sí, queda como merma (BR-INV-008). */
+export function PreparedQuestion({ value, onChange }: { value: boolean | null; onChange: (notPrepared: boolean) => void }) {
+  return (
+    <div className="space-y-2">
+      <p className="text-sm font-medium">¿Cocina ya lo preparó?</p>
+      <div role="radiogroup" aria-label="¿Cocina ya lo preparó?" className="grid grid-cols-2 gap-2">
+        {[
+          { notPrepared: false, label: "Sí, ya lo preparó", hint: "Queda como merma" },
+          { notPrepared: true, label: "No se preparó", hint: "Vuelve al inventario" },
+        ].map((o) => (
+          <button
+            key={o.label}
+            type="button"
+            role="radio"
+            aria-checked={value === o.notPrepared}
+            onClick={() => onChange(o.notPrepared)}
+            className={cn(
+              "min-h-12 rounded-lg border px-3 py-2 text-left text-sm",
+              value === o.notPrepared ? "border-primary bg-primary-soft font-medium" : "border-border bg-card",
+            )}
+          >
+            {o.label}
+            <span className="block text-xs font-normal text-muted-foreground">{o.hint}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function VoidDialog({
   item,
   pending,
+  canReturn = false,
   onClose,
   onConfirm,
 }: {
   item: OrderItem | null;
   pending: boolean;
+  /** La comanda sigue sin empezar: se pregunta si cocina ya lo preparó. */
+  canReturn?: boolean;
   onClose: () => void;
-  onConfirm: (vars: { quantity: number; reason: string }) => void;
+  onConfirm: (vars: { quantity: number; reason: string; notPrepared?: boolean }) => void;
 }) {
   // El padre lo monta con `key={item.id}`: el estado arranca limpio por cada ítem.
   const [reason, setReason] = useState<string>("");
   const [quantity, setQuantity] = useState(item?.quantity ?? 1);
+  const [notPrepared, setNotPrepared] = useState<boolean | null>(null);
   if (!item) return null;
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -148,11 +182,17 @@ export function VoidDialog({
             </div>
           </div>
         )}
+        {canReturn && <PreparedQuestion value={notPrepared} onChange={setNotPrepared} />}
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
             Cancelar
           </Button>
-          <Button variant="destructive" className="h-11" disabled={!reason || pending} onClick={() => onConfirm({ quantity, reason })}>
+          <Button
+            variant="destructive"
+            className="h-11"
+            disabled={!reason || pending || (canReturn && notPrepared === null)}
+            onClick={() => onConfirm({ quantity, reason, ...(canReturn && notPrepared ? { notPrepared: true } : {}) })}
+          >
             {pending && <Loader2 className="animate-spin" />}
             {t.void.confirm}
           </Button>

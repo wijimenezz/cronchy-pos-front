@@ -11,12 +11,13 @@ function spyClient() {
 }
 
 describe("invalidateFor", () => {
-  it("un cambio de cuenta refresca esa cuenta, las abiertas y el salón", () => {
+  it("un cambio de cuenta refresca esa cuenta, las abiertas, el tablero web y el salón", () => {
     const { qc, invalidated } = spyClient();
     invalidateFor(qc, { id: "1", type: "order.totals_changed", data: { orderId: "o1" } });
     expect(invalidated()).toEqual([
       JSON.stringify(keys.order("o1")),
       JSON.stringify(keys.openOrders),
+      JSON.stringify(["web-orders"]),
       JSON.stringify(keys.floor),
     ]);
   });

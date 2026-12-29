@@ -13,6 +13,7 @@ try {
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000";
 export const CASHIER = { name: "Cajero Prueba", pin: "4826" };
+export const MANAGER = { name: "Encargado Prueba", pin: "7391" };
 
 let token = "";
 const api = createClient<paths>({
@@ -99,6 +100,87 @@ export async function createTable(): Promise<string> {
   return name;
 }
 
+/** Borra el Authy de una persona (como el admin cuando cambió de celular). */
+export async function resetAuthy(name: string): Promise<void> {
+  const users = ok(await api.GET("/api/v1/users", { params: { query: { limit: 100 } } }), "personal").data;
+  const person = users.find((u) => u.name === name);
+  if (!person) throw new Error(`No existe «${name}»: corre pnpm dev:setup`);
+  ok(await api.DELETE("/api/v1/users/{id}/totp", { params: { path: { id: person.id } } }), "resetear Authy");
+}
+
 export async function revoke(deviceId: string): Promise<void> {
   ok(await api.POST("/api/v1/devices/{id}/revoke", { params: { path: { id: deviceId } } }), "revocar");
+}
+
+/** Deja un producto disponible en la sede (lo usan los recorridos que lo agotan). */
+export async function restockProduct(name: string): Promise<void> {
+  const store = await firstStore();
+  const product = ok(await api.GET("/api/v1/products"), "productos").data.find((p) => p.name === name && !p.archivedAt);
+  if (!product) throw new Error(`No existe el producto ${name}`);
+  ok(
+    await api.PUT("/api/v1/stores/{storeId}/products/{productId}/state", {
+      params: { path: { storeId: store.id, productId: product.id } },
+      body: { isAvailable: true, isVisible: true },
+    }),
+    `reponer ${name}`,
+  );
+}
+
+/**
+ * Cancela las cuentas que la tablet «E2E caja» dejó abiertas y sin pagos (las de las tablets
+ * reales nunca se tocan). El admin actúa directo: no pide el código del encargado.
+ */
+export async function cancelE2eOrders(): Promise<number> {
+  const store = await firstStore();
+  const device = (await devices(store.id)).find((d) => d.name === "E2E caja" && d.kind === "pos");
+  if (!device) return 0;
+  const open = ok(
+    await api.GET("/api/v1/stores/{storeId}/orders", { params: { path: { storeId: store.id }, query: { status: "open", limit: 100 } as never } }),
+    "cuentas abiertas",
+  ).data as { id: string }[];
+  let n = 0;
+  for (const o of open) {
+    const d = ok(await api.GET("/api/v1/orders/{id}", { params: { path: { id: o.id } } }), "cuenta");
+    if (d.deviceId !== device.id || d.paid > 0) continue;
+    ok(
+      await api.POST("/api/v1/orders/{id}/cancel", {
+        params: { path: { id: o.id }, header: { "idempotency-key": crypto.randomUUID() } } as never,
+        body: { reason: "Limpieza de datos de prueba" },
+      }),
+      "cancelar cuenta de prueba",
+    );
+    n++;
+  }
+  return n;
+}
+
+/**
+ * Deja cerrados los pedidos web de prueba: por aceptar → rechazado; abierto → cancelado.
+ * Los demás (entregados, ya rechazados) no se tocan.
+ */
+export async function closeWebOrders(ids: string[]): Promise<void> {
+  for (const id of ids) {
+    const r = await api.GET("/api/v1/orders/{id}", { params: { path: { id } } });
+    if (!r.data) continue;
+    const header = { "idempotency-key": crypto.randomUUID() };
+    if (r.data.status === "pending_acceptance") {
+      await api.POST("/api/v1/orders/{id}/reject", {
+        params: { path: { id }, header } as never,
+        body: { reason: "Limpieza de datos de prueba", contactAttempt: "reached" },
+      });
+    } else if (r.data.status === "open") {
+      await api.POST("/api/v1/orders/{id}/cancel", { params: { path: { id }, header } as never, body: { reason: "Limpieza de datos de prueba" } });
+    }
+  }
+}
+
+/** Deja la web de la sede recibiendo pedidos y con el tiempo estimado normal (un recorrido pudo dejarla pausada). */
+export async function resetOnlineOrders(): Promise<void> {
+  const store = await firstStore();
+  const header = { "idempotency-key": crypto.randomUUID() };
+  await api.POST("/api/v1/stores/{storeId}/online-orders/resume", { params: { path: { storeId: store.id }, header } as never });
+  await api.PUT("/api/v1/stores/{storeId}/estimated-time", {
+    params: { path: { storeId: store.id }, header: { "idempotency-key": crypto.randomUUID() } } as never,
+    body: { minMinutes: 20, maxMinutes: 25 },
+  });
 }

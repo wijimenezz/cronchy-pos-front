@@ -1,7 +1,7 @@
 "use client";
 
 import { Search, SlidersHorizontal, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { t } from "@/i18n/es";
 import type { Menu, MenuProduct } from "@/lib/api/types";
@@ -12,22 +12,69 @@ const normalize = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "
 
 export const SEARCH_INPUT_ID = "pos-search";
 
+/** Mantener presionado ~½ s (o clic derecho en PC). Al dispararse, el toque normal no cuenta. */
+function useLongPress(onLong: (() => void) | undefined) {
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fired = useRef(false);
+  const clear = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+  };
+  if (!onLong) return { handlers: {}, consumed: () => false };
+  return {
+    handlers: {
+      onPointerDown: () => {
+        fired.current = false;
+        clear();
+        timer.current = setTimeout(() => {
+          fired.current = true;
+          onLong();
+        }, 500);
+      },
+      onPointerUp: clear,
+      onPointerLeave: clear,
+      onPointerCancel: clear,
+      onContextMenu: (e: React.MouseEvent) => {
+        e.preventDefault();
+        clear();
+        if (!fired.current) onLong();
+        fired.current = true;
+      },
+    },
+    /** ¿Este clic venía de una pulsación larga? (y lo marca como usado). */
+    consumed: () => {
+      const f = fired.current;
+      fired.current = false;
+      return f;
+    },
+  };
+}
+
 function ProductTile({
   product,
   disabledReason,
   onPick,
+  onLongPress,
 }: {
   product: MenuProduct;
   disabledReason: string | null;
   onPick: (p: MenuProduct) => void;
+  onLongPress?: (p: MenuProduct) => void;
 }) {
   const hasOptions = product.sections.some((s) => s.kind !== "upsell");
+  const long = useLongPress(onLongPress ? () => onLongPress(product) : undefined);
   return (
     <button
       type="button"
-      disabled={!!disabledReason}
-      onClick={() => onPick(product)}
-      className="group relative flex h-28 flex-col justify-between rounded-xl border border-border bg-card p-3 text-left shadow-xs transition-[background-color,transform] active:scale-[0.98] active:bg-muted disabled:active:scale-100"
+      // Con pulsación larga no se usa `disabled`: un botón deshabilitado no recibe el toque largo.
+      disabled={!!disabledReason && !onLongPress}
+      aria-disabled={!!disabledReason || undefined}
+      {...long.handlers}
+      onClick={() => {
+        if (long.consumed() || disabledReason) return;
+        onPick(product);
+      }}
+      className="group relative flex h-28 touch-manipulation select-none flex-col justify-between rounded-xl border border-border bg-card p-3 text-left shadow-xs transition-[background-color,transform] active:scale-[0.98] active:bg-muted disabled:active:scale-100 aria-disabled:active:scale-100"
     >
       <span className={cn("line-clamp-2 font-medium leading-snug", disabledReason && "text-muted-foreground")}>
         {product.name}
@@ -57,7 +104,10 @@ export function MenuPanel({
   loading,
   hasOtherItems,
   onPick,
+  onLongPress,
 }: {
+  /** Mantener presionado un producto: agotarlo o volver a tenerlo. */
+  onLongPress?: (p: MenuProduct) => void;
   menu: Menu | undefined;
   loading: boolean;
   /** Para los acompañantes: solo se venden si la cuenta ya tiene otra compra. */
@@ -149,7 +199,7 @@ export function MenuPanel({
         <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-2 gap-2 overflow-y-auto p-3 sm:grid-cols-[repeat(auto-fill,minmax(150px,1fr))] md:gap-3 md:p-4">
           {loading
             ? Array.from({ length: 9 }, (_, i) => <Skeleton key={i} className="h-28 rounded-xl" />)
-            : products.map((p) => <ProductTile key={p.id} product={p} disabledReason={reason(p)} onPick={onPick} />)}
+            : products.map((p) => <ProductTile key={p.id} product={p} disabledReason={reason(p)} onPick={onPick} onLongPress={onLongPress} />)}
           {!loading && products.length === 0 && (
             <p className="col-span-full py-12 text-center text-muted-foreground">Sin resultados para “{query}”.</p>
           )}

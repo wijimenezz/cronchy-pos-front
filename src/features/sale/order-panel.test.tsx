@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Order } from "@/lib/api/types";
 import { OrderPanel, type OrderHeaderView } from "./order-panel";
@@ -30,6 +30,8 @@ const order = (channel: string, statuses: string[]) =>
     total: 12000,
     paid: 0,
     balance: 12000,
+    discounts: [],
+    kitchenTickets: [],
   }) as unknown as Order;
 
 const header = (channel: OrderHeaderView["channel"]): OrderHeaderView => ({
@@ -43,10 +45,15 @@ const header = (channel: OrderHeaderView["channel"]): OrderHeaderView => ({
   staleFrom: null,
 });
 
-function renderPanel(o: Order, h: OrderHeaderView) {
+function renderPanel(o: Order, h: OrderHeaderView, canCharge = true) {
   const noop = vi.fn();
   return render(
     <OrderPanel
+      canCharge={canCharge}
+      onDiscount={noop}
+      onCoupon={noop}
+      onRemoveDiscount={noop}
+      onRemoveCoupon={noop}
       order={o}
       header={h}
       mode="here"
@@ -83,14 +90,23 @@ describe("OrderPanel", () => {
     expect(screen.queryByRole("button", { name: /domicilio whatsapp/i })).toBeNull();
   });
 
-  it("«Cancelar cuenta» aparece mientras nada se envió", () => {
-    renderPanel(order("counter", ["pending"]), header("counter"));
-    expect(screen.getByRole("button", { name: /cancelar cuenta/i })).toBeVisible();
-  });
-
-  it("«Cancelar cuenta» se esconde cuando ya hay algo enviado", () => {
+  it("«⋯ Más» trae Descuento, Cupón y Cancelar cuenta, también con algo enviado", () => {
     renderPanel(order("counter", ["pending", "sent"]), header("counter"));
     expect(screen.queryByRole("button", { name: /cancelar cuenta/i })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Más opciones de la cuenta" }));
+    for (const n of [/descuento/i, /cupón/i, /cancelar cuenta/i]) expect(screen.getByRole("button", { name: n })).toBeVisible();
+  });
+
+  it("el mesero no ve «Descuento»; Rappi no ve «Cupón»", () => {
+    renderPanel(order("table", ["sent"]), header("table"), false);
+    fireEvent.click(screen.getByRole("button", { name: "Más opciones de la cuenta" }));
+    expect(screen.queryByRole("button", { name: /descuento/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /cupón/i })).toBeVisible();
+    cleanup();
+    renderPanel(order("rappi", ["pending"]), header("rappi"));
+    fireEvent.click(screen.getByRole("button", { name: "Más opciones de la cuenta" }));
+    expect(screen.queryByRole("button", { name: /cupón/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /cancelar cuenta/i })).toBeVisible();
   });
 });
 
