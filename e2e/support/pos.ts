@@ -37,7 +37,12 @@ export async function openSaleAsCashier(page: Page) {
   const openShift = page.getByRole("button", { name: "Abrir turno" });
   const search = page.getByPlaceholder("Buscar producto");
   await expect(openShift.or(search)).toBeVisible({ timeout: 15_000 });
-  if (await openShift.isVisible()) await openShift.click();
+  if (await openShift.isVisible()) {
+    await openShift.click();
+    // Al abrir el turno puede salir «Siguen agotados desde ayer» (Fase 4): se deja como está.
+    const stillSoldOut = page.getByRole("button", { name: "Siguen agotados" });
+    await stillSoldOut.waitFor({ timeout: 3_000 }).then(() => stillSoldOut.click(), () => undefined);
+  }
   await expect(search).toBeVisible();
 }
 

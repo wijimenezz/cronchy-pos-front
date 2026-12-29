@@ -83,18 +83,39 @@ export function PaymentDialog({
   open,
   onClose,
   onClosed,
+  closeWith,
+  finishLabel,
 }: {
   order: Order | undefined;
   open: boolean;
   onClose: () => void;
   /** La cuenta quedó cerrada: el POS vuelve a una cuenta nueva. */
   onClosed: (order: Order) => void;
+  /** Cómo se termina una vez pagada (p. ej. «Entregar» un pedido para recoger); por defecto, cerrar la cuenta. */
+  closeWith?: (orderId: string) => Promise<Order>;
+  finishLabel?: string;
 }) {
   const channel = (order?.channel ?? "counter") as PosChannel;
   const { data: methods } = usePaymentMethods(channel);
   const methodLabel = useMethodLabel();
   const pay = usePay();
-  const close = useCloseOrder();
+  const closeOrder = useCloseOrder();
+  const [finishing, setFinishing] = useState(false);
+  const [finishError, setFinishError] = useState<unknown>(null);
+  const close = {
+    isPending: closeOrder.isPending || finishing,
+    isError: closeOrder.isError || !!finishError,
+    error: finishError ?? closeOrder.error,
+    mutate: (id: string, o: { onSuccess: (order: Order) => void }) => {
+      if (!closeWith) return closeOrder.mutate(id, o);
+      setFinishing(true);
+      setFinishError(null);
+      closeWith(id)
+        .then(o.onSuccess)
+        .catch(setFinishError)
+        .finally(() => setFinishing(false));
+    },
+  };
   // El padre lo monta con `key` en cada apertura: todo arranca limpio, con un id de pago nuevo
   // (el mismo id viaja en los reintentos de ESTE cobro).
   const [chosen, setMethod] = useState<PaymentMethod | null>(null);
@@ -360,7 +381,7 @@ export function PaymentDialog({
                   onClick={() => close.mutate(order.id, { onSuccess: (o) => onClosed(o) })}
                 >
                   {close.isPending && <Loader2 className="animate-spin" />}
-                  {t.pay.finish}
+                  {finishLabel ?? t.pay.finish}
                 </Button>
               ) : (
                 <Button className="h-12" onClick={onClose}>

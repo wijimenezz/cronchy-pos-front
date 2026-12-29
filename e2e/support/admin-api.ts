@@ -153,3 +153,34 @@ export async function cancelE2eOrders(): Promise<number> {
   }
   return n;
 }
+
+/**
+ * Deja cerrados los pedidos web de prueba: por aceptar → rechazado; abierto → cancelado.
+ * Los demás (entregados, ya rechazados) no se tocan.
+ */
+export async function closeWebOrders(ids: string[]): Promise<void> {
+  for (const id of ids) {
+    const r = await api.GET("/api/v1/orders/{id}", { params: { path: { id } } });
+    if (!r.data) continue;
+    const header = { "idempotency-key": crypto.randomUUID() };
+    if (r.data.status === "pending_acceptance") {
+      await api.POST("/api/v1/orders/{id}/reject", {
+        params: { path: { id }, header } as never,
+        body: { reason: "Limpieza de datos de prueba", contactAttempt: "reached" },
+      });
+    } else if (r.data.status === "open") {
+      await api.POST("/api/v1/orders/{id}/cancel", { params: { path: { id }, header } as never, body: { reason: "Limpieza de datos de prueba" } });
+    }
+  }
+}
+
+/** Deja la web de la sede recibiendo pedidos y con el tiempo estimado normal (un recorrido pudo dejarla pausada). */
+export async function resetOnlineOrders(): Promise<void> {
+  const store = await firstStore();
+  const header = { "idempotency-key": crypto.randomUUID() };
+  await api.POST("/api/v1/stores/{storeId}/online-orders/resume", { params: { path: { storeId: store.id }, header } as never });
+  await api.PUT("/api/v1/stores/{storeId}/estimated-time", {
+    params: { path: { storeId: store.id }, header: { "idempotency-key": crypto.randomUUID() } } as never,
+    body: { minMinutes: 20, maxMinutes: 25 },
+  });
+}

@@ -25,11 +25,14 @@ test("arqueo: contar a ciegas, corregir un pago, cerrar con motivo y ver el resu
   const counting = page.getByText("La caja se está contando");
   const openShift = page.getByRole("button", { name: "Abrir turno" });
   const search = page.getByPlaceholder("Buscar producto");
-  await expect(closedToday.or(counting).or(openShift).or(search).first()).toBeVisible({ timeout: 15_000 });
+  // Un turno de otra jornada no deja vender: se cierra con el arqueo, sin venta previa.
+  const stale = page.getByRole("link", { name: "Cerrar el turno anterior" });
+  await expect(closedToday.or(counting).or(openShift).or(search).or(stale).first()).toBeVisible({ timeout: 15_000 });
   test.skip(await closedToday.isVisible(), "La caja de hoy ya se cerró: el arqueo se prueba mañana, con el turno nuevo.");
   const alreadyCounting = await counting.isVisible();
+  const isStale = await stale.isVisible();
 
-  if (!alreadyCounting) {
+  if (!alreadyCounting && !isStale) {
     if (await openShift.isVisible()) await openShift.click();
     // Una venta en efectivo para que haya algo que contar.
     await addProduct(page, "Frappe de Sandia Limon", FRAPPE);
@@ -85,12 +88,11 @@ test("arqueo: contar a ciegas, corregir un pago, cerrar con motivo y ver el resu
   await page.getByRole("button", { name: "Ver resultado" }).click();
   await page.getByLabel("Motivo de la diferencia (obligatorio)").fill("Prueba automática de arqueo");
   await page.getByRole("button", { name: "Cerrar la caja" }).click();
-  await expect(page.getByRole("region", { name: "Caja cerrada por hoy" })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText("Prueba automática de arqueo")).toBeVisible();
+  await expect(page.getByText("Prueba automática de arqueo")).toBeVisible({ timeout: 15_000 });
 
-  // La venta queda en «Caja cerrada por hoy».
+  // La venta queda en «Caja cerrada por hoy» (o, si era el turno de ayer, lista para abrir el de hoy).
   await page.getByRole("link", { name: /Volver a vender/ }).click();
-  await expect(page.getByText("Caja cerrada por hoy")).toBeVisible();
+  await expect(isStale ? page.getByRole("button", { name: "Abrir turno" }) : page.getByText("Caja cerrada por hoy")).toBeVisible();
 });
 
 test("historial: el encargado ve el resumen de un turno cerrado", async ({ page }) => {

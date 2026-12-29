@@ -13,6 +13,8 @@ import { ShiftTab } from "@/features/cash/shift-tab";
 import { ManagerAuthDialog } from "@/features/manager-auth/manager-auth";
 import { useCanCharge, useCurrentShift, useStore } from "@/features/pos/api";
 import { StageGate } from "@/features/pos/guard";
+import { useStoreEvents } from "@/features/pos/realtime";
+import { WebOrderAlert } from "@/features/web-orders/alert";
 import { t } from "@/i18n/es";
 import { cn } from "@/lib/utils";
 
@@ -26,6 +28,8 @@ function Caja() {
   const shift = useCurrentShift();
   const { data: store } = useStore();
   const canCharge = useCanCharge();
+  // En Caja también entran los pedidos web: el aviso suena aquí.
+  useStoreEvents();
 
   if (!canCharge) {
     return (
@@ -50,6 +54,7 @@ function Caja() {
           {t.cash.title} · {store?.name}
         </h1>
       </header>
+      <WebOrderAlert />
       <nav role="tablist" className="flex gap-1 border-b border-border bg-card px-3">
         {TABS.map((k) => (
           <button

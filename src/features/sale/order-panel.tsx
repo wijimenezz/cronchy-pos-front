@@ -292,8 +292,11 @@ export function OrderPanel({
   onRemoveDiscount,
   onRemoveCoupon,
   canCharge = true,
+  correcting = false,
   className,
 }: {
+  /** Corrigiendo un pedido web antes de aceptarlo: sin enviar, cobrar ni más acciones. */
+  correcting?: boolean;
   onDiscount: () => void;
   onCoupon: () => void;
   onRemoveDiscount: (discountId: string) => void;
@@ -486,6 +489,11 @@ export function OrderPanel({
             </p>
           )}
 
+          {correcting && (
+            <p className="rounded-md bg-info-soft px-3 py-2 text-sm text-info">Corrigiendo un pedido web: se envía a cocina al aceptarlo.</p>
+          )}
+          {!correcting && (
+          <>
           <div className={cn("grid gap-2", isRappi ? "grid-cols-1" : "grid-cols-[auto_1fr]")}>
             <Button variant="outline" className="h-12" onClick={onPreBill} disabled={!live}>
               {t.sale.preBill}
@@ -533,6 +541,8 @@ export function OrderPanel({
                 </div>
               )}
             </div>
+          )}
+          </>
           )}
         </footer>
       )}

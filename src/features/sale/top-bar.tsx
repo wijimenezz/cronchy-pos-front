@@ -1,6 +1,6 @@
 "use client";
 
-import { Clock, LayoutGrid, Lock, Menu, Plus, Receipt, Wifi, WifiOff, ShieldCheck, Wallet, ArrowLeftRight, PackageX } from "lucide-react";
+import { Clock, LayoutGrid, Lock, Menu, Plus, Receipt, Wifi, WifiOff, ShieldCheck, Wallet, ArrowLeftRight, PackageX, Bike } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -132,6 +132,10 @@ type TopBarProps = {
   onMovement?: () => void;
   /** «Qué hay hoy»: agotar productos y opciones. */
   onAvailability?: () => void;
+  /** «Pedidos» (web): solo la caja principal; con los que esperan ser aceptados. */
+  onWebOrders?: () => void;
+  webPending?: number;
+  webPaused?: boolean;
 };
 
 function OnlineBadge() {
@@ -196,6 +200,12 @@ function PhoneTopBar(p: TopBarProps) {
                   <Plus /> {t.sale.newOrder}
                 </Button>
               </>
+            )}
+            {p.onWebOrders && (
+              <Button variant="ghost" className="h-12 justify-start gap-3 text-base" onClick={run(p.onWebOrders)}>
+                <Bike /> Pedidos web
+                {!!p.webPending && <span className="rounded-full bg-warning px-2 text-xs text-white tabular-nums">{p.webPending}</span>}
+              </Button>
             )}
             {p.onAvailability && (
               <Button variant="ghost" className="h-12 justify-start gap-3 text-base" onClick={run(p.onAvailability)}>
@@ -262,6 +272,13 @@ export function TopBar(p: TopBarProps) {
 
       <OnlineBadge />
       <span className="hidden text-sm text-muted-foreground lg:inline">{p.userName}</span>
+      {p.onWebOrders && (
+        <Button variant={p.webPending ? "default" : "outline"} className={cn("h-11", p.webPending && "animate-pulse")} onClick={p.onWebOrders} aria-label={p.webPending ? `Pedidos web: ${p.webPending} por aceptar` : "Pedidos web"}>
+          <Bike /> Pedidos
+          {!!p.webPending && <span className="rounded-full bg-background/20 px-2 text-xs tabular-nums">{p.webPending}</span>}
+          {p.webPaused && <span className="rounded-full bg-destructive px-2 text-xs text-white">web pausada</span>}
+        </Button>
+      )}
       {p.onAvailability && (
         <Button variant="outline" className="h-11" onClick={p.onAvailability} aria-label="Qué hay hoy">
           <PackageX /> <span className="hidden xl:inline">Qué hay hoy</span>

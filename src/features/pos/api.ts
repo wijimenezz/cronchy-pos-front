@@ -42,7 +42,7 @@ export const keys = {
  * Una mutación que pasa por la capa de comandos: Idempotency-Key estable por operación y
  * reintentos con la misma clave. Ver `lib/mutations/command.ts`.
  */
-function useCommand<V, R>(
+export function useCommand<V, R>(
   fn: (vars: V, ctx: CommandContext) => Promise<R>,
   options: Omit<UseMutationOptions<R, Error, V>, "mutationFn"> = {},
 ) {

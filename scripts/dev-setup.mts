@@ -185,6 +185,10 @@ async function main() {
   // 5b) Cupones de prueba (Fase 4). En producción se crean en el admin.
   await ensureCoupons();
 
+  // 5c) Solo desarrollo: el domiciliario de prueba con TU número (DEV_TEST_PHONE en .env.local), para ver
+  //     en WhatsApp el mensaje que le llega. En producción los domiciliarios se manejan desde el admin.
+  await ensureTestCourierPhone();
+
   // 6) Tablets: crear o reutilizar por nombre; código de vinculación si hace falta
   const devices = ok(
     await api.GET("/api/v1/stores/{storeId}/devices", { params: { path: { storeId: store.id } } }),
@@ -302,6 +306,17 @@ async function ensureCoupons() {
     console.log(`Cupón ${c.code} creado.`);
   }
   if (!side) console.log("Sin acompañantes en la carta: no se creó CHURROGRATIS.");
+}
+
+async function ensureTestCourierPhone() {
+  const phone = process.env.DEV_TEST_PHONE?.trim();
+  if (!phone) return;
+  const contacts = ok(await api.GET("/api/v1/delivery-contacts"), "Listar domiciliarios").data;
+  const test = contacts.find((c) => c.name === "Domicilios de prueba");
+  if (!test) return console.log("No existe el domiciliario «Domicilios de prueba»: no se cambió ningún teléfono.");
+  if (test.phone.replace(/\D/g, "").endsWith(phone.replace(/\D/g, ""))) return;
+  ok(await api.PATCH("/api/v1/delivery-contacts/{id}", { params: { path: { id: test.id } }, body: { phone } }), "Teléfono del domiciliario de prueba");
+  console.log("Domiciliario «Domicilios de prueba» con tu número (DEV_TEST_PHONE).");
 }
 
 async function productDetail(id: string) {

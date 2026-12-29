@@ -1,8 +1,8 @@
 "use client";
 
 import { ChevronDown, Loader2 } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { POS_CONFIG } from "@/config/pos";
 import { ManagerAuthDialog, withManagerAuth } from "@/features/manager-auth/manager-auth";
@@ -59,6 +59,8 @@ import { AccountBar } from "@/features/sale/account-bar";
 import { CouponDialog, couponError, DiscountDialog } from "@/features/sale/discount-dialogs";
 import { cancelNeedsCode, discountBody, notPreparedCandidates, ticketNotStarted, type DiscountChoice } from "@/features/sale/order-model";
 import { AvailabilitySheet, QuickSoldOutDialog, StaleSoldOutDialog } from "@/features/availability/availability-sheet";
+import { WebOrderAlert } from "@/features/web-orders/alert";
+import { usePendingWebCount } from "@/features/web-orders/api";
 import {
   CancelOrderDialog,
   type CancelChoice,
@@ -113,6 +115,14 @@ function Sale() {
   // El ancho decide el diseño (teléfono o tablet); el perfil del aparato decide si cobra.
   const phone = useIsPhone();
   const canCharge = useCanCharge();
+  const webPending = usePendingWebCount(canCharge);
+  // Corregir un pedido web antes de aceptarlo (/venta?corregir=<id>): la cuenta se abre aquí, sin enviar ni cobrar.
+  const params = useSearchParams();
+  const correctId = params.get("corregir");
+  const correcting = !!correctId && activeId === correctId;
+  useEffect(() => {
+    if (correctId) setActive(correctId);
+  }, [correctId, setActive]);
   const [drawer, setDrawer] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [floorMode, setFloorMode] = useState<FloorMode | null>(null);
@@ -167,9 +177,10 @@ function Sale() {
 
   // Una cuenta que ya no está abierta (la cerró otro, o se canceló) deja de ser la activa.
   useEffect(() => {
-    if (order.data && order.data.status !== "open") setActive(null);
+    const correctable = correctId === order.data?.id && order.data?.status === "pending_acceptance";
+    if (order.data && order.data.status !== "open" && !correctable) setActive(null);
     if (order.error instanceof ApiError && order.error.code === "ORDER_NOT_FOUND") setActive(null);
-  }, [order.data, order.error, setActive]);
+  }, [order.data, order.error, setActive, correctId]);
 
   const current = activeId ? order.data : undefined;
   const products = menu.data?.categories.flatMap((c) => c.products) ?? [];
@@ -443,7 +454,8 @@ function Sale() {
   const orderPanel = (className?: string) => (
     <OrderPanel
       className={className}
-      canCharge={canCharge}
+      canCharge={canCharge && !correcting}
+      correcting={correcting}
       order={current}
       header={header}
       mode={serviceMode}
@@ -537,6 +549,9 @@ function Sale() {
         onCash={canCharge ? () => router.push("/caja") : undefined}
         onMovement={canCharge && selling ? () => setMovementOpen(true) : undefined}
         onAvailability={selling ? () => setAvailabilityOpen(true) : undefined}
+        onWebOrders={canCharge ? () => router.push("/pedidos") : undefined}
+        webPending={webPending.length}
+        webPaused={store ? !store.acceptsOnlineOrders : false}
         currentLabel={label}
         onOrders={() => setDrawer(true)}
         onFloor={() => setFloorMode({ kind: "open" })}
@@ -545,6 +560,21 @@ function Sale() {
         onAccount={isAuthorizer ? () => setAuthyOpen(true) : undefined}
       />
 
+      {canCharge && <WebOrderAlert />}
+      {correcting && current && (
+        <div role="status" className="flex flex-wrap items-center gap-3 border-b border-border bg-info-soft px-4 py-2 text-sm text-info">
+          <span className="flex-1 font-medium">Corrigiendo pedido web {orderNo(current.displayNumber)}: agrega, quita o cambia productos.</span>
+          <Button
+            size="sm"
+            onClick={() => {
+              setActive(null);
+              router.push(`/pedidos?pedido=${current.id}`);
+            }}
+          >
+            Volver al pedido
+          </Button>
+        </div>
+      )}
       {showAuthyReminder && (
         <div role="status" className="flex flex-wrap items-center gap-3 border-b border-border bg-info-soft px-4 py-2 text-sm text-info">
           <span className="flex-1">{t.authy.reminder}</span>
@@ -713,7 +743,9 @@ function Sale() {
 export default function VentaPage() {
   return (
     <StageGate stage="sale">
-      <Sale />
+      <Suspense>
+        <Sale />
+      </Suspense>
     </StageGate>
   );
 }
